@@ -204,7 +204,8 @@ behind a bare `handle` they never match.
 | `/multiaddrs` | libp2p profiles | The relay's dialable addresses. |
 | `/multiaddresses` | `orbitdb-relay` | Spelled-out alias of `/multiaddrs`. |
 | `/describe` | `uc-go-peer` | Same document as `/multiaddrs`, shared name. |
-| `/metrics`, `/pinning/*`, `/ipfs/*` | `orbitdb-relay` | Its own API surface. |
+| `/metrics`, `/pinning/*` | `orbitdb-relay` | Its own API surface. `GET /pinning/databases` answers only with an `address`/`dbAddress` filter; the unfiltered listing is refused. |
+| `/ipfs/*` | `orbitdb-relay` | Refused (`404`). The relay's IPFS gateway is switched off in the image (`RELAY_IPFS_GATEWAY=off`). |
 | `/bootstrap/*` | `uc-go-peer` | Guest configuration handoff. |
 | `/attest` | `orbitdb-relay` | WebSocket upgrade to the [attest relay](./attest-relay.md) (`?crn=…&vm=…`), for confidential starts from a browser. |
 

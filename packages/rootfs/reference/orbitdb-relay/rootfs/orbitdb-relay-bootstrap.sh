@@ -139,6 +139,14 @@ write_env_var() {
 
 write_env_var "DATASTORE_PATH" "${DATA_DIR}"
 write_env_var "METRICS_PORT" "9090"
+# The HTTP API is unauthenticated. It listens on loopback, Caddy forwards the
+# routes apps use, and 9090 is not port-forwarded. orbitdb-relay >= 0.11.2
+# defaults to loopback too; this keeps an older build from binding 0.0.0.0.
+write_env_var "METRICS_HOST" "127.0.0.1"
+# No app fetches content through the relay's IPFS gateway, and it serves any
+# block whose CID a caller knows (GHSA-jm66-q5wm-qf72). The full database
+# listing is off by default in the relay (RELAY_PINNING_LIST_ALL unset).
+write_env_var "RELAY_IPFS_GATEWAY" "off"
 write_env_var "METRICS_HTTPS_ENABLED" "0"
 write_env_var "RELAY_TCP_PORT" "9091"
 write_env_var "RELAY_WS_PORT" "9092"
