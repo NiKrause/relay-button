@@ -128,6 +128,12 @@ jobs:
           crn_source: aggregate
           max_crn_attempts: '5'
           channel: TEST
+          # Not the channel browsers read: this run registers a relay that is
+          # forgotten minutes later, but the post stays "current" for a day,
+          # and there is no deregister step here at all. The guest's own
+          # refresh only fires 20 minutes after boot, which this run does not
+          # reach, so the deploy's registration is the whole exposure.
+          bootstrap_channel: simple-todo-smoke
           enable_caddy_proxy: ${{ inputs.enable_caddy_proxy && 'true' || 'false' }}
           auto_configure: 'true'
           verify_reachability: 'true'

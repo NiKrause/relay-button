@@ -40,6 +40,12 @@ concurrency:
 
 env:
   ALEPH_API_HOSTS: https://api2.aleph.im,https://api.aleph.im
+  # Smoke relays register here, never in the channel browsers read. A smoke VM
+  # is destroyed within the hour, but its bootstrap post stays "current" for a
+  # day, and discovery ranks an unattested post ABOVE a verified one — so on
+  # 2026-12-03 two destroyed smoke VMs were the only relays apps could find.
+  # Deregistration is no backstop: the guest's forget call answers 422.
+  SMOKE_BOOTSTRAP_CHANNEL: simple-todo-smoke
   UC_GO_PEER_MANIFEST_URL: https://connect.nicokrause.com/rootfs/uc-go-peer/latest.json
   UC_GO_PEER_PROBE_POLICY_URL: https://raw.githubusercontent.com/NiKrause/universal-connectivity/main/go-peer/aleph/relay-probe-policy.json
   ORBITDB_RELAY_CONTRACT_URL: https://raw.githubusercontent.com/NiKrause/orbitdb-relay/main/aleph/contract.json
@@ -175,11 +181,52 @@ jobs:
           memory_mib: ${{ steps.rootfs.outputs.memory_mib }}
           max_crn_attempts: '5'
           channel: TEST
+          bootstrap_channel: ${{ env.SMOKE_BOOTSTRAP_CHANNEL }}
           enable_caddy_proxy: 'true'
           auto_configure: 'true'
           verify_reachability: 'true'
           publish_port_forwards: 'true'
           required_ports_json: ${{ steps.rootfs.outputs.required_ports_json }}
+
+      # The deploy registers in SMOKE_BOOTSTRAP_CHANNEL, but the guest refreshes
+      # on its own 20 minutes after boot (OnBootSec=20m), reading the channel
+      # from /etc/default/<profile>, which the image leaves at the default. A
+      # smoke run outlives that, so set it before the timer can fire. The
+      # timer is stopped across the write so it cannot fire mid-edit; a deploy
+      # that already took more than 20 minutes may have published once before
+      # this, which the step reports rather than hides.
+      #
+      # This belongs in the guest's own configure script, next to the other
+      # bootstrap settings. It is here because that is a rootfs change, and a
+      # new rootfs only reaches a smoke run after a production deploy picks it
+      # up — which would leave the production channel polluted until then.
+      - name: Point the guest's own refresh at the smoke channel
+        if: ${{ steps.deploy_vm.outputs.instance_item_hash != '' && steps.deploy_vm.outputs.ssh_command != '' }}
+        env:
+          SSH_COMMAND: ${{ steps.deploy_vm.outputs.ssh_command }}
+        run: |
+          read -r -a ssh_command <<< "$SSH_COMMAND"
+          ssh -i "$SMOKE_SSH_KEY" -o BatchMode=yes -o ConnectTimeout=20 \
+            -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+            "${ssh_command[@]:1}" bash -s <<REMOTE
+          set -eu
+          timer="${PROFILE}-bootstrap-refresh.timer"
+          env_file="/etc/default/${PROFILE}"
+          systemctl stop "\$timer" || true
+          touch "\$env_file"
+          # The file holds the bootstrap publisher's private key, so the
+          # rewrite inherits its mode instead of creating a fresh, readable
+          # one: cp -p copies the permissions, the redirect only truncates.
+          cp -p "\$env_file" "\$env_file.tmp"
+          grep -v '^ALEPH_BOOTSTRAP_CHANNEL=' "\$env_file" > "\$env_file.tmp" || true
+          printf 'ALEPH_BOOTSTRAP_CHANNEL=%s\n' '${SMOKE_BOOTSTRAP_CHANNEL}' >> "\$env_file.tmp"
+          mv "\$env_file.tmp" "\$env_file"
+          grep '^ALEPH_BOOTSTRAP_CHANNEL=' "\$env_file"
+          # Empty unless the timer already fired, which is the one case where a
+          # post may have reached the production channel before this ran.
+          journalctl -u "${PROFILE}-bootstrap-refresh.service" -n 5 --no-pager -o cat || true
+          systemctl start "\$timer"
+          REMOTE
 
       # Aleph's 2n6.me gateway picks up new instances on its periodic sync
       # (up to ~5 min). api.2n6.me says when the route is active, so the probe
@@ -220,8 +267,11 @@ jobs:
           BROWSER_BOOTSTRAP_MULTIADDRS_JSON: ${{ steps.deploy_vm.outputs.browser_bootstrap_multiaddrs_json }}
         run: node --input-type=module -e "import('./packages/node/src/site-runner.ts').then((m) => m.runSiteMode())"
 
-      # The relay registered itself in the bootstrap channel browsers read, and
-      # that post would stay visible for a day after the VM is gone. The
+      # The relay registered itself in SMOKE_BOOTSTRAP_CHANNEL, and that post
+      # would stay visible for a day after the VM is gone. Browsers do not read
+      # that channel, so this is tidiness now rather than the only line of
+      # defence — which matters, because the forget call has been failing with
+      # a 422 and this step cannot be relied on. The
       # guest's deregister unit forgets it in its ExecStop. A plain stop left
       # the posts in place: the unit's ConditionPathExists (the .ready file
       # /configure writes) is false at boot, so it is not active and stopping
