@@ -85,3 +85,71 @@ test("ANNOUNCE_PUBLIC_IPV6=1 brings the IPv6 addresses back on the internal port
   );
   assert.equal(values.get("RELAY_DISABLE_IPV6"), "0");
 });
+
+/** Renders the Caddyfile the guest writes, from the template in the configure script. */
+async function renderCaddyfile(): Promise<string> {
+  const dir = await mkdtemp(path.join(tmpdir(), "orbitdb-relay-caddy-"));
+  const caddyfile = path.join(dir, "Caddyfile");
+  // Only the template function: the rest of the script configures a guest.
+  const script =
+    `source <(awk '/^write_caddyfile\\(\\)/{on=1} on{print} on&&/^EOF$/{e=1} e&&/^}$/{exit}' "$1")\n` +
+    `write_caddyfile foo-bar-baz-qux.2n6.me\n`;
+  const child = spawn("bash", ["-c", script, "render", CONFIGURE_SCRIPT], {
+    env: { ...process.env, CADDYFILE: caddyfile },
+  });
+  let stderr = "";
+  child.stderr.on("data", (chunk) => (stderr += chunk));
+  const code = await new Promise<number | null>((resolve) => child.on("close", resolve));
+  assert.equal(code, 0, stderr);
+  const text = await readFile(caddyfile, "utf8");
+  await rm(dir, { recursive: true, force: true });
+  return text;
+}
+
+/** The body of the `handle <path> { ... }` block, without nested blocks' closing braces confusing it. */
+function handleBlock(caddyfile: string, route: string): string {
+  const start = caddyfile.indexOf(`  handle ${route} {\n`);
+  assert.ok(start >= 0, `no handle ${route} block`);
+  const end = caddyfile.indexOf("\n  }\n", start);
+  return caddyfile.slice(start, end);
+}
+
+test("the proxy never forwards the relay's unfiltered database listing", async () => {
+  const pinning = handleBlock(await renderCaddyfile(), "/pinning/*");
+  assert.match(pinning, /@fullDbListing \{\n\s+path \/pinning\/databases\n/);
+  // Only a filter with content counts: an empty or whitespace-only one is
+  // read by the relay as "no filter", i.e. the full listing.
+  assert.ok(
+    pinning.includes(
+      'not expression `{query.address}.matches("[A-Za-z0-9]") || {query.dbAddress}.matches("[A-Za-z0-9]")`',
+    ),
+  );
+  assert.ok(
+    pinning.indexOf("respond @fullDbListing 404") < pinning.indexOf("reverse_proxy"),
+    "the refusal has to come before the proxy",
+  );
+});
+
+test("the proxy answers /ipfs/ itself and forwards it nowhere", async () => {
+  const ipfs = handleBlock(await renderCaddyfile(), "/ipfs/*");
+  assert.match(ipfs, /respond 404/);
+  assert.doesNotMatch(ipfs, /reverse_proxy/);
+});
+
+test("the image keeps the relay's HTTP API on loopback with its IPFS gateway off", async () => {
+  const bootstrap = await readFile(
+    path.resolve(TEST_DIR, "../reference/orbitdb-relay/rootfs/orbitdb-relay-bootstrap.sh"),
+    "utf8",
+  );
+  assert.match(bootstrap, /^write_env_var "METRICS_HOST" "127\.0\.0\.1"$/m);
+  assert.match(bootstrap, /^write_env_var "RELAY_IPFS_GATEWAY" "off"$/m);
+  assert.doesNotMatch(bootstrap, /^write_env_var "RELAY_PINNING_LIST_ALL"/m);
+
+  const contract = JSON.parse(
+    await readFile(path.resolve(TEST_DIR, "../reference/orbitdb-relay/contract.json"), "utf8"),
+  ) as { ports: Array<{ port: number }> };
+  assert.ok(
+    !contract.ports.some((entry) => entry.port === 9090),
+    "the unauthenticated HTTP port must not be port-forwarded; Caddy on 443 reaches it on loopback",
+  );
+});

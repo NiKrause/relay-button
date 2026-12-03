@@ -139,8 +139,11 @@ https://${hostname} {
     }
   }
 
-  # Proxy the full orbitdb-relay HTTP API surface to the metrics/HTTP port.
-  # Everything else falls through to the relay WebSocket backend for browser libp2p.
+  # Proxy the orbitdb-relay HTTP routes apps use to the metrics/HTTP port,
+  # which listens on loopback only. Everything else falls through to the relay
+  # WebSocket backend for browser libp2p. The relay's own route switches
+  # (RELAY_PINNING_LIST_ALL, RELAY_IPFS_GATEWAY, ...) refuse the same requests;
+  # this keeps them from reaching it at all.
   handle /health {
     reverse_proxy 127.0.0.1:${CADDY_UPSTREAM_METRICS_PORT}
   }
@@ -158,11 +161,23 @@ https://${hostname} {
   }
 
   handle /pinning/* {
+    # The unfiltered listing names every database the relay holds for other
+    # people; only a lookup of one address (?address= / ?dbAddress= with
+    # content) goes through.
+    @fullDbListing {
+      path /pinning/databases
+      not expression \`{query.address}.matches("[A-Za-z0-9]") || {query.dbAddress}.matches("[A-Za-z0-9]")\`
+    }
+    respond @fullDbListing 404
     reverse_proxy 127.0.0.1:${CADDY_UPSTREAM_METRICS_PORT}
   }
 
+  # The relay's IPFS gateway serves any block whose CID a caller knows. No app
+  # needs it through the proxy, and the image switches it off
+  # (RELAY_IPFS_GATEWAY=off). Answered here so it never reaches the libp2p
+  # WebSocket catch-all below either.
   handle /ipfs/* {
-    reverse_proxy 127.0.0.1:${CADDY_UPSTREAM_METRICS_PORT}
+    respond 404
   }
 
   # The attest relay (attest-relay.service): a browser's RA-TLS records to a
