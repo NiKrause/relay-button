@@ -90,6 +90,27 @@ and reported, and a registration is current for 24 hours. The pages that said
 7 days were wrong about the code, which has used 24 hours
 (`DEFAULT_BOOTSTRAP_MAX_AGE_MS`) all along; no window changed in this release.
 
+**`@le-space/ui`, `@le-space/browser`: deploy the newest recorded
+deployment.** The deploy button needed a `rootfs-manifest.json` that somebody
+kept up to date by hand, and `orbitdb-relay` publishes none. A deploy workflow
+that ends well already records what it deployed in an Aleph aggregate under
+the address that deploys. The new prop `latestDeploymentFrom` reads that
+record: of the entries with the given `vmName` it takes the newest by
+`deployed_at` (run id and attempt, compared as numbers), passes over an entry
+whose rootfs `STORE` is not `processed` for the newest one that is, and builds
+the manifest the panel deploys. Ports, image size and guest configuration are
+those of the profile; for `orbitdb-relay` they are built in and equal its
+reference contract.
+
+The order of sources is `manifestJson`, then `latestDeploymentFrom`, then
+`manifestUrl`. When the record cannot be read or holds nothing deployable, the
+panel reads `manifestUrl` and says so. It now shows the image and its version,
+for example `orbitdb-relay v0.11.2`, and which source it came from
+(`manifestVersionLabel` and `manifestSource` in the controller state). The
+address is the host's choice: none is built into the packages. Without the
+prop nothing changes. `@le-space/browser` exports `loadLatestDeploymentManifest`
+and its parts for hosts that do not use the panel.
+
 Unchanged, and worth knowing: `requireDualKeyAttestation` still defaults to
 `false` ([#108](https://github.com/NiKrause/relay-button/issues/108)), and
 without `trustedOwnerAddresses` every owner is accepted as before. The
@@ -119,6 +140,10 @@ What to look at:
   appear.
 - **An app that wants only its own relays** can pass `trustedOwnerAddresses`.
   Nothing requires it.
+- **A host of the deploy button** can drop its hand-kept manifest:
+  `latestDeploymentFrom={{ address: '0x…', vmName: 'orbitdb-relay' }}`, with
+  the address whose deployments it trusts. `manifestUrl` stays as the
+  fallback.
 
 A relay lists the server addresses once it runs an image built with this
 version. Running relays keep the script of their image until they are

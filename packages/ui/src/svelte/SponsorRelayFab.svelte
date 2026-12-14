@@ -10,6 +10,8 @@
 
   export let manifestUrl = './rootfs-manifest.json'
 export let manifestJson = ''
+  /** `{ address, vmName }`: deploy the newest deployment recorded under an address the host trusts. */
+  export let latestDeploymentFrom = undefined
 export let sshPublicKey = ''
 export let instanceName = 'sponsor-relay'
   export let ucanStoreBootstrap = undefined
@@ -34,6 +36,7 @@ export let apiHosts = undefined
   const controller = createSponsorRelayController({
     manifestUrl,
     manifestJson,
+    latestDeploymentFrom,
     sshPublicKey,
     instanceName,
     ucanStoreBootstrap,
@@ -461,6 +464,11 @@ export let apiHosts = undefined
         <span>Required ports</span>
         <strong>{joinRequiredPortForwards(state.manifest?.requiredPortForwards ?? [])}</strong>
         <small>Derived from the active rootfs manifest</small>
+      </div>
+      <div class="metric-card" id="relay-rootfs-image">
+        <span>Image</span>
+        <strong>{state.manifestVersionLabel || 'Not loaded yet'}</strong>
+        <small>{state.manifestSource?.detail ?? 'The manifest has not been read yet.'}</small>
       </div>
     </div>
 

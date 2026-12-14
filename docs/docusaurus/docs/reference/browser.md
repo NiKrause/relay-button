@@ -53,6 +53,7 @@ outage and a broken app.
 | `prepaid` | Credit balances, budget formatting, payment chain from chain id |
 | `pricing` | `fetchInstancePricing`, `parseInstancePricing` |
 | `rootfs` | Manifest loading and the item-hash conventions |
+| `latest-deployment` | `loadLatestDeploymentManifest`: a manifest from the newest successful deployment recorded under an address the host names, with the same API-host fallback as the client |
 | `http` | `fetchWithTimeout`, used by everything above |
 | `types` | The shared shapes — `Crn`, `InstanceMessage`, `RootfsManifest`, … |
 

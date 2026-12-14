@@ -87,8 +87,9 @@ Every prop is optional. The full type is `SponsorRelayProps` in
 
 | Prop | Type | Default | What it does |
 | --- | --- | --- | --- |
-| `manifestUrl` | `string` | `'./rootfs-manifest.json'` | URL of the rootfs manifest describing the image to deploy. Resolved relative to the host page; the panel blocks deployment if the referenced Aleph rootfs `STORE` is not `processed`. |
-| `manifestJson` | `string` | `''` | Inline manifest JSON. When non-empty it wins over `manifestUrl` and the panel opens its "Paste Manifest" section pre-filled. |
+| `manifestUrl` | `string` | `'./rootfs-manifest.json'` | URL of the rootfs manifest describing the image to deploy. Resolved relative to the host page; the panel blocks deployment if the referenced Aleph rootfs `STORE` is not `processed`. Read when neither `manifestJson` nor `latestDeploymentFrom` yields a manifest. |
+| `manifestJson` | `string` | `''` | Inline manifest JSON. When non-empty it wins over `latestDeploymentFrom` and `manifestUrl`, and the panel opens its "Paste Manifest" section pre-filled. |
+| `latestDeploymentFrom` | `{ address: string; vmName: string }` | unset | Deploy the image of the newest successful deployment recorded under an address the host trusts; see [Deploying the newest recorded deployment](#deploying-the-newest-recorded-deployment). Used when `manifestJson` is empty; `manifestUrl` is the fallback when the record cannot be read. |
 | `sshPublicKey` | `string` | `''` | SSH public key baked into the instance so the operator can log into the VM. Editable in the panel's Advanced section. |
 | `instanceName` | `string` | `'sponsor-relay'` | Name attached to the Aleph `INSTANCE` metadata and shown in the instance list. |
 | `showInstances` | `boolean` | `true` | Show the "Instances" section listing the connected wallet's existing deployments (status, IPs, SSH command, mapped ports, delete button). |
@@ -109,6 +110,54 @@ Every prop is optional. The full type is `SponsorRelayProps` in
 | `position` | `'bottom-right' \| 'bottom-left' \| 'top-right' \| 'top-left'` | `'bottom-right'` | Which corner the floating launcher starts in. Ignored when `launcherMode` is `'inline'`, where your own layout places it. |
 | `draggable` | `boolean` | `false` | Let the user drag the launcher. The panel follows it and flips its open direction near an edge. |
 | `positionStorageKey` | `string` | — | `localStorage` key for the dragged position. Omit it and nothing is stored. |
+
+### Deploying the newest recorded deployment
+
+A deploy workflow that ends well records what it deployed in an Aleph
+aggregate under the address that deploys. `latestDeploymentFrom` reads that
+record, so a host does not have to keep a `rootfs-manifest.json` up to date:
+
+```svelte
+<SponsorRelayFab
+  latestDeploymentFrom={{ address: '0xTheAddressThatDeploys', vmName: 'orbitdb-relay' }}
+  manifestUrl="/rootfs-manifest.json"
+/>
+```
+
+```tsx
+<SponsorRelayFab
+  latestDeploymentFrom={{ address: '0xTheAddressThatDeploys', vmName: 'orbitdb-relay' }}
+  manifestUrl="/rootfs-manifest.json"
+/>
+```
+
+What the panel does with it:
+
+- it reads the aggregate key `uc-go-peer-successful-deployments` of that
+  address (`aggregateKey` in the object names another key), keeps the entries
+  whose `vm_name` is `vmName`, and takes the newest by `deployed_at`
+  (`<run id>-<attempt>`, compared as numbers)
+- it takes the image (`rootfs_item_hash`) and its version (`rootfs_version`)
+  from that entry. Ports, image size and how the guest is configured are those
+  of the profile: for `orbitdb-relay` they are built in and equal its reference
+  contract. For another `vmName`, pass them as `manifest` in the object, for
+  example `manifest: { rootfsSizeMiB: 20480, requiredPortForwards: [...] }`
+- an entry whose rootfs `STORE` Aleph does not report as `processed` is passed
+  over for the newest one that is
+- the address is the host's choice. No address is built into the packages, and
+  the panel deploys whatever that address recorded last, so name one you trust
+
+The order of the three sources is fixed: `manifestJson`, then
+`latestDeploymentFrom`, then `manifestUrl`. When the record cannot be read, or
+holds no deployable entry of that name, the panel reads `manifestUrl` and
+says so. The panel shows the image and its version, for example
+`orbitdb-relay v0.11.2`, and one sentence on which source it came from; the
+same is in the controller state as `manifestVersionLabel` and
+`manifestSource` (`kind` is `manifest-json`, `latest-deployment` or
+`manifest-url`).
+
+The check that the rootfs `STORE` is `processed` before a deploy is the same
+for every source.
 
 ### Confidential starts
 

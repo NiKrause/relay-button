@@ -1,7 +1,6 @@
 import {
   createAlephBrowserClient,
   fetchInstancePricing,
-  loadRootfsManifest,
   normalizeExecution,
   resolveRootfsReference,
   verifyRootfsExists,
@@ -14,6 +13,7 @@ import {
   type RootfsManifest,
   type RootfsManifestState,
   fetchWithTimeout,
+  formatRootfsVersionLabel,
 } from "../../../browser/src/index.ts";
 import {
   appendDeploymentTokenToSshPublicKey,
@@ -74,7 +74,7 @@ import {
 } from "./constants";
 import { createDeploymentProgressEmitter } from "./events";
 import { buildSshCommand, formatElapsed } from "./format";
-import { resolveManifestSource } from "./manifest-source";
+import { resolveManifestFromSources } from "./manifest-source";
 import { connectWallet, personalSign, watchWallet } from "./wallet-controller";
 import {
   confidentialTrustedExecution,
@@ -445,6 +445,8 @@ function defaultState(props: SponsorRelayProps = {}): SponsorRelayState {
       errors: ["Manifest not loaded yet."],
     },
     manifest: null,
+    manifestSource: null,
+    manifestVersionLabel: "",
     rootfsResolution: null,
     rootfsVerified: false,
     rootfsHealth: ROOTFS_MISSING_STATE,
@@ -764,14 +766,6 @@ export function rootfsHealth(args: {
   };
 }
 
-async function resolveManifest(args: {
-  manifestUrl: string;
-  manifestJson: string;
-}): Promise<RootfsManifestState> {
-  const pasted = resolveManifestSource({ manifestJson: args.manifestJson });
-  if (pasted) return pasted;
-  return loadRootfsManifest(args.manifestUrl);
-}
 
 function deploymentProfileForManifest(
   manifest: RootfsManifest | null | undefined,
@@ -2837,10 +2831,18 @@ export class SponsorRelayController {
           listError: crnList.listError.message,
         });
       }
-      const manifestState = await resolveManifest({
+      // manifestJson, then the newest recorded deployment, then manifestUrl.
+      const resolvedManifest = await resolveManifestFromSources({
         manifestUrl: this.state.manifestUrl,
         manifestJson: this.state.manifestJson,
-      }).catch((error) => manifestLoadErrorState(error));
+        latestDeploymentFrom: this.props.latestDeploymentFrom,
+        apiHosts: this.client.apiHosts,
+      }).catch((error) => ({
+        state: manifestLoadErrorState(error),
+        source: null,
+      }));
+      const manifestState = resolvedManifest.state;
+      const manifestSource = resolvedManifest.source;
       const manifest = manifestState.manifest;
       const resolvedProfile = deploymentProfileForManifest(manifest);
       const bootstrapEnabled =
@@ -3005,6 +3007,8 @@ export class SponsorRelayController {
       this.patch({
         manifestState,
         manifest,
+        manifestSource,
+        manifestVersionLabel: formatRootfsVersionLabel(manifest),
         rootfsVerified,
         rootfsResolution,
         rootfsHealth: rootfsHealth({
