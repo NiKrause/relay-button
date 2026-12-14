@@ -54,10 +54,10 @@ through:
 does not publish relay bootstrap records. It exposes service discovery through
 guest metadata and `/.well-known/ucan-store.json` instead.
 
-Registrations use the compact `relay-bootstrap-v2` shape. It stores the
-browser-ready bootstrap list directly in `multiaddrs`, caps it to the best
-public browser-dialable candidates, and omits the duplicate
-`browserMultiaddrs` array.
+Registrations use the compact `relay-bootstrap-v2` shape. It stores one list
+in `multiaddrs` and omits the duplicate `browserMultiaddrs` array. The list
+holds the best public browser-dialable candidates, at most three per transport,
+followed by two addresses a server can dial by IP: plain TCP and QUIC.
 
 The registration payload stores:
 
@@ -73,6 +73,68 @@ localhost-style addresses are filtered out before the Aleph `POST` is signed.
 Browser transports are preferred in this order:
 `/tcp/443/tls/ws`, other `/tls/ws`, WebTransport, WebRTC direct, then other
 websocket addresses.
+
+A browser dials every address it is given, which is why the browser part of
+the list is kept short. The server addresses are for readers that are not
+browsers, such as a relay that reads the registrations to find other relays.
+
+A server address is one of exactly two kinds, the two a browser cannot dial:
+
+1. plain TCP, `/ip4/<ip>/tcp/<port>/p2p/<peer id>`. It comes first because it
+   is the address a deploy checks from outside as required: a deployment whose
+   TCP port does not answer does not pass.
+2. QUIC, `/ip4/<ip>/udp/<port>/quic-v1/p2p/<peer id>`. It is the second
+   because it runs over UDP on a port of its own, so it does not depend on
+   what the TCP address depends on.
+
+By default two are listed, so a deployment of today lists both. A relay
+without a public QUIC address lists TCP only, and one with neither lists
+nothing more than its browser addresses. A plain WebSocket, WebRTC direct and
+WebTransport are browser kinds and are never added as server addresses,
+whatever the limit. One address of each kind is taken, TCP before QUIC, before
+a second of either kind. The server addresses are taken from `multiaddrs` (the
+guest's `probe_multiaddrs`), are added after the browser addresses and never
+take the place of one, and the relay proof signs the whole list.
+
+The address has to be exactly of that form (`isServerDialableMultiaddr`):
+
+- the IP is a literal, not a host name: four decimal numbers from 0 to 255
+  without leading zeros, or eight groups of hex digits with at most one `::`
+- the IP is public. For IPv4 that is every address outside `0.0.0.0/8`,
+  `10.0.0.0/8`, `100.64.0.0/10`, `127.0.0.0/8`, `169.254.0.0/16`,
+  `172.16.0.0/12`, `192.0.0.0/24`, `192.0.2.0/24`, `192.88.99.0/24`,
+  `192.168.0.0/16`, `198.18.0.0/15`, `198.51.100.0/24`, `203.0.113.0/24` and
+  `224.0.0.0/3`. For IPv6 it is `2000::/3` without `2001::/23`,
+  `2001:db8::/32`, `2002::/16` and `3fff::/20`
+- the port is a number from 1 to 65535
+- nothing stands between the transport and `/p2p/<peer id>`, and nothing
+  follows it
+- the address is taken as it is: nothing is stripped, so white space or any
+  other character before or after it makes it no server address
+
+The guest script and the package apply this one rule, and the tests run one
+table of addresses through both.
+
+Browsers get what they got before. Because a server address is never of a
+kind a browser dials, discovery with `browserDialableOnly` at its default
+returns the same addresses as for a registration without server addresses, and
+so does a reader that sets `allowInsecureWebSockets`. A reader that passes
+`browserDialableOnly: false` receives every address of the list.
+
+The `orbitdb-relay` guest publishes its list this way, and so do
+`createRelayBootstrapPost` and `signRelayBootstrapProof`, which the deployer's
+own registration uses. For the same addresses, the server part of its list is
+the same as the guest's, in the same order; the browser part is chosen by each
+side's own browser rules, which agree on the addresses a deployment has and
+can differ on unusual ones. The helper option `serverMultiaddrLimit` sets how
+many server addresses are listed (default 2; 1 lists plain TCP only, 0 none).
+The guest script reads the same number from the environment variable
+`ALEPH_BOOTSTRAP_SERVER_MULTIADDR_LIMIT` of its own process. The refresh unit
+does not set it and does not read `/etc/default/orbitdb-relay` into its
+environment, so a line in that file does not change it; changing it on a guest
+takes a systemd drop-in with `Environment=` for
+`orbitdb-relay-bootstrap-refresh.service`. The `uc-go-peer` guest publishes
+its three best browser addresses as before.
 
 ### Reading the channel: two scopes
 
@@ -266,11 +328,17 @@ const list = await discoverAlephBootstrapMultiaddrs()
 
 By default, discovery:
 
-- queries `https://api2.aleph.im/api/v0/posts.json`
+- queries `https://api.aleph.im/api/v0/posts.json` (`apiHost` changes the
+  host)
 - loads only `relay-bootstrap-v2` posts
-- fails clearly if the API returns a legacy `relay-bootstrap` record
-- skips entries older than 7 days
-- keeps only the newest fresh record per relay identity
+- skips a legacy `relay-bootstrap` record, or one of another type, and reads
+  on; `onUnsupportedPost` is told which record was skipped and why
+- skips entries older than 24 hours (`maxAgeMs`)
+- takes, per relay identity, the newest fresh record that passes the checks
+  the caller asked for; see the implementation detail below
+- reads the list in pages of 50 (`pagination`), at most 5 (`maxPages`), and
+  stops at the first page after which it has a relay to return; see
+  [Pages](#pages)
 - sorts fetched records by recency client-side, even though Aleph currently
   returns page 1 newest-first for this query
 - deduplicates the returned multiaddrs
@@ -278,7 +346,7 @@ By default, discovery:
 
 Important caveat:
 
-- the 7-day cutoff is our application-level freshness rule
+- the 24-hour cutoff is our application-level freshness rule
 - we still do not have source-backed proof from Aleph's public docs about when
   ordinary bootstrap `POST` messages are automatically pruned, if ever
 - relays should eventually republish and forget their own old bootstrap records
@@ -286,11 +354,40 @@ Important caveat:
 
 Current implementation detail:
 
-- when a bootstrap record includes `registrationId`, discovery collapses to the
-  newest fresh record for that relay identity
-- otherwise discovery falls back to the newest fresh record per sender address
+- discovery checks first and chooses afterwards: of the fresh records that
+  carry one `registrationId`, it takes the newest that is in the requested
+  scope (`profile`, `registrationId`) and passes the trust checks the caller
+  asked for
+- a newer record that fails a check therefore does not stand in for an older
+  one that passes; the older one is taken
+- records without a `registrationId` are grouped per sender address and chosen
+  the same way
 - invalid dual-key records are ignored during discovery
 - wallet-signed v2 records are accepted by default
+
+#### Pages
+
+The choice is made among the records of the pages that were read, not among
+all records of the list. Discovery reads page 1, chooses, and returns as soon
+as the pages read so far yield at least one address; it reads the next page
+only when they yield none, up to `maxPages`.
+
+So "a newer record that fails a check does not stand in for an older one that
+passes" holds within the pages read:
+
+- when the older record that passes is on a later page and the pages before it
+  yield no relay at all, discovery reads on and finds it
+- when another registration on an earlier page already yields a relay,
+  discovery returns that relay and does not read the page the older record is
+  on; that registration is then missing from the result, and no record that
+  failed a check is returned in its place
+- a record beyond page `maxPages` (by default the 250 newest posts) is not
+  read at all
+
+A reader that wants one registration and not whichever comes first scopes the
+read with `registrationId`, which makes every earlier page that does not hold
+it yield nothing, so reading continues to the page that does. A larger
+`pagination` (for example 200) reads more records with the first request.
 
 Current UI state handling also relies on `registrationId`:
 
@@ -310,6 +407,10 @@ Discovery can be tightened further with:
 - `requireDualKeyAttestation: true`
   This rejects wallet-signed records and only accepts dual-key-attested
   relay registrations.
+- `trustedOwnerAddresses: '0x…'` (one address or a list)
+  This names the owner or owners the reader trusts. A record then counts only
+  when its dual-key attestation verifies and the address recovered from the
+  signature of its owner authorization is one of them.
 
 Example:
 
@@ -321,6 +422,61 @@ const list = await discoverAlephBootstrapMultiaddrs({
 })
 ```
 
+### Naming the owner a reader trusts
+
+```ts
+const list = await discoverAlephBootstrapMultiaddrs({
+  profile: 'orbitdb-relay',
+  trustedOwnerAddresses: ['0xYourOwnerAddress'],
+})
+```
+
+How `trustedOwnerAddresses` behaves:
+
+- the owner is the address recovered from the signature of the owner
+  authorization; the `ownerAddress` fields of a record say who the owner is
+  meant to be and do not make a record count on their own
+- naming owners requires the attestation and its verification, whatever
+  `requireDualKeyAttestation` and `verifyDualKeyAttestation` are set to
+- addresses are compared without regard to letter case
+- an entry that is not an EVM address (`0x` and 40 hex digits) is skipped;
+  nothing throws
+- an empty list, or a list with no valid address, restricts nothing: it counts
+  as the option not being set, and records of every owner are accepted as
+  without it. A mistyped address therefore leaves the reader without an owner
+  restriction, not without relays
+- values that look right and restrict nothing: several addresses joined with
+  commas in one string (`'0xAb…,0xCd…'`; pass a list instead), an address
+  written without its `0x`, and a value that is neither a string nor an array,
+  such as a `Set` of addresses (pass `[...set]`)
+- the authorization has to be for this record. Whatever of `registrationId`,
+  `profile` and `instanceItemHash` the owner signed has to be that of the
+  record that carries the authorization, so an authorization given for one
+  registration does not count under another. The registration id has to be
+  equal, not only begin the same. The instance is compared with the item hash
+  the registration id ends in. The version is not compared
+- an authorization counts for as much as it names. One that names no
+  registration, profile or instance counts for any registration of that
+  publisher and peer ID. One that names only the instance counts for any
+  registration id that ends in that item hash. A signer that means one
+  registration names its `registrationId` in the authorization
+- an authorization whose `expiresAt` has passed does not verify
+- `alephBootstrapDiscovery` writes one line to its libp2p log
+  (`le-space:aleph-bootstrap`) when entries were skipped, and one when the
+  list names no valid address; the other functions report nothing
+- combined with the order above: when a trusted owner's record and newer
+  records of the same registration from elsewhere are both listed, the trusted
+  owner's record is the one taken
+
+The same option is on `discoverAlephBootstrapRecords`,
+`discoverAlephBootstrapMultiaddrsCached`, `alephBootstrapDiscovery`,
+`createAlephRelayCache` and, for a single record,
+`verifyRelayBootstrapDualKeyContent(content, { trustedOwnerAddresses })`.
+Remembered records go through the same checks when they are loaded: cached
+discovery applies `requireDualKeyAttestation`, `verifyDualKeyAttestation` and
+`trustedOwnerAddresses` to what the cache returns before any address is handed
+out, including for a cache the caller made itself.
+
 ### Dual-Key Helpers
 
 The package now also exposes low-level helpers for dual-key record creation and
@@ -331,6 +487,10 @@ verification:
 - `verifyRelayBootstrapAuthorization(...)`
 - `verifyRelayBootstrapProof(...)`
 - `verifyRelayBootstrapDualKeyContent(...)`
+- `recoverRelayBootstrapOwnerAddress(...)`: the address that signed an owner
+  authorization
+- `selectTrustedRelayBootstrapPosts(...)`: the choice discovery makes, for
+  records a caller fetched itself
 - `relayBootstrapTrustMode(...)`
 
 ## Validation

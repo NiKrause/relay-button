@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { privateKeyToAccount } from "viem/accounts";
 
 import {
@@ -13,9 +14,11 @@ import {
   filterRelayBootstrapPostsByRegistration,
   filterPublicMultiaddrs,
   isBrowserDialableMultiaddr,
+  isServerDialableMultiaddr,
   relayBootstrapMultiaddrsHash,
   relayBootstrapTrustMode,
   selectCompactRelayBootstrapMultiaddrs,
+  selectServerDialableRelayBootstrapMultiaddrs,
   signRelayBootstrapAuthorization,
   signRelayBootstrapProof,
   selectCurrentRelayBootstrapPosts,
@@ -117,12 +120,12 @@ test("a relay still announces the plaintext port it really serves", () => {
   ]);
 });
 
-test("buildRelayBootstrapPostContent emits only compact v2 browser addresses", () => {
+test("buildRelayBootstrapPostContent lists the browser addresses, then one a server dials by IP", () => {
   const content = buildRelayBootstrapPostContent({
     sender: "0xabc",
     peerId: "12D3KooWPublic",
     multiaddrs: [
-      "/ip4/203.0.113.10/tcp/9095/p2p/12D3KooWPublic",
+      "/ip4/93.186.192.85/tcp/9095/p2p/12D3KooWPublic",
       "/ip4/127.0.0.1/tcp/9095/p2p/12D3KooWLocal",
     ],
     browserMultiaddrs: [
@@ -134,10 +137,36 @@ test("buildRelayBootstrapPostContent emits only compact v2 browser addresses", (
 
   assert.deepEqual(content.content.multiaddrs, [
     "/dns4/relay.example.com/tcp/443/tls/ws/p2p/12D3KooWPublic",
+    "/ip4/93.186.192.85/tcp/9095/p2p/12D3KooWPublic",
   ]);
   assert.equal(content.content.browserMultiaddrs, undefined);
   assert.equal(content.type, DEFAULT_ALEPH_BOOTSTRAP_POST_TYPE);
   assert.equal(content.content.updatedAt, 1234);
+
+  const browserOnly = buildRelayBootstrapPostContent({
+    sender: "0xabc",
+    peerId: "12D3KooWPublic",
+    multiaddrs: ["/ip4/93.186.192.85/tcp/9095/p2p/12D3KooWPublic"],
+    browserMultiaddrs: ["/dns4/relay.example.com/tcp/443/tls/ws/p2p/12D3KooWPublic"],
+    serverMultiaddrLimit: 0,
+    now: 1234,
+  });
+  assert.deepEqual(browserOnly.content.multiaddrs, [
+    "/dns4/relay.example.com/tcp/443/tls/ws/p2p/12D3KooWPublic",
+  ]);
+});
+
+test("a registration without a browser address lists nothing", () => {
+  const content = buildRelayBootstrapPostContent({
+    sender: "0xabc",
+    peerId: "12D3KooWPublic",
+    multiaddrs: [
+      "/ip4/93.186.192.85/tcp/9095/p2p/12D3KooWPublic",
+      "/ip4/93.186.192.85/udp/9096/quic-v1/p2p/12D3KooWPublic",
+    ],
+    now: 1234,
+  });
+  assert.deepEqual(content.content.multiaddrs, []);
 });
 
 test("buildRelayBootstrapPostContent limits compact v2 addresses per transport", () => {
@@ -153,12 +182,14 @@ test("buildRelayBootstrapPostContent limits compact v2 addresses per transport",
   const content = buildRelayBootstrapPostContent({
     sender: "0xabc",
     peerId: "12D3KooWPublic",
-    multiaddrs: ["/ip4/203.0.113.10/tcp/9095/p2p/12D3KooWPublic"],
+    multiaddrs: ["/ip4/93.186.192.85/tcp/9095/p2p/12D3KooWPublic"],
     browserMultiaddrs: browserAddrs,
     now: 1234,
   });
 
   assert.equal(content.type, DEFAULT_ALEPH_BOOTSTRAP_POST_TYPE);
+  // The server address is the seventh: every browser place is still taken by
+  // a browser address.
   assert.deepEqual(content.content.multiaddrs, [
     "/dns4/relay.example.com/tcp/443/tls/ws/p2p/12D3KooWPublic",
     "/dns6/relay.example.com/tcp/443/tls/ws/p2p/12D3KooWPublic",
@@ -166,6 +197,7 @@ test("buildRelayBootstrapPostContent limits compact v2 addresses per transport",
     "/ip4/203.0.113.10/udp/9095/quic-v1/webtransport/certhash/uEiWebTransport/p2p/12D3KooWPublic",
     "/ip4/203.0.113.10/udp/9096/webrtc-direct/certhash/uEiWebRtc/p2p/12D3KooWPublic",
     "/ip6/2001:db8::10/udp/9096/webrtc-direct/certhash/uEiWebRtc/p2p/12D3KooWPublic",
+    "/ip4/93.186.192.85/tcp/9095/p2p/12D3KooWPublic",
   ]);
   assert.equal(content.content.browserMultiaddrs, undefined);
   assert.deepEqual(selectCompactRelayBootstrapMultiaddrs(browserAddrs, 2), [
@@ -175,6 +207,252 @@ test("buildRelayBootstrapPostContent limits compact v2 addresses per transport",
     "/ip4/203.0.113.10/udp/9096/webrtc-direct/certhash/uEiWebRtc/p2p/12D3KooWPublic",
     "/ip6/2001:db8::10/udp/9096/webrtc-direct/certhash/uEiWebRtc/p2p/12D3KooWPublic",
   ]);
+});
+
+// One table for the package and for the guest script; packages/rootfs runs
+// the same rows through the script.
+const SERVER_ADDRESS_TABLE = JSON.parse(
+  readFileSync(new URL("./server-addresses.json", import.meta.url), "utf8"),
+);
+
+test("isServerDialableMultiaddr follows the table of server addresses", () => {
+  assert.ok(SERVER_ADDRESS_TABLE.length > 80);
+  for (const { addr, kind, why } of SERVER_ADDRESS_TABLE) {
+    assert.equal(isServerDialableMultiaddr(addr), kind != null, `${why}: ${addr}`);
+    // What is listed is what is selected, and under its kind.
+    assert.deepEqual(
+      selectServerDialableRelayBootstrapMultiaddrs([addr]),
+      kind != null ? [addr] : [],
+      `${why}: ${addr}`,
+    );
+  }
+  const kinds = (wanted) => SERVER_ADDRESS_TABLE.filter((row) => row.kind === wanted).map((row) => row.addr);
+  // TCP before QUIC, whatever the order they are given in.
+  assert.deepEqual(
+    selectServerDialableRelayBootstrapMultiaddrs([kinds("quic-v1")[0], kinds("tcp")[0]]),
+    [kinds("tcp")[0], kinds("quic-v1")[0]],
+  );
+});
+
+const S_TCP = "/ip4/93.186.192.85/tcp/24001/p2p/12D3KooWPublic";
+const S_TCP_2 = "/ip4/93.186.192.86/tcp/24001/p2p/12D3KooWPublic";
+const S_QUIC = "/ip4/93.186.192.85/udp/24004/quic-v1/p2p/12D3KooWPublic";
+const S_QUIC_2 = "/ip4/93.186.192.86/udp/24004/quic-v1/p2p/12D3KooWPublic";
+const S_WS = "/ip4/93.186.192.85/tcp/24002/ws/p2p/12D3KooWPublic";
+const S_WEBRTC = "/ip4/93.186.192.85/udp/24003/webrtc-direct/certhash/uEiWebRtc/p2p/12D3KooWPublic";
+const S_PROXY = "/dns4/relay.example.com/tcp/443/tls/ws/p2p/12D3KooWPublic";
+const S_PROXY_6 = "/dns6/relay.example.com/tcp/443/tls/ws/p2p/12D3KooWPublic";
+const S_AUTOTLS = "/ip4/93.186.192.85/tcp/24002/tls/sni/relay.example.com/ws/p2p/12D3KooWPublic";
+
+test("selectServerDialableRelayBootstrapMultiaddrs lists TCP and QUIC, and only those", () => {
+  const addrs = [S_PROXY, S_WEBRTC, S_WS, S_QUIC, S_TCP];
+  assert.deepEqual(selectServerDialableRelayBootstrapMultiaddrs(addrs), [S_TCP, S_QUIC]);
+  // No limit brings in a kind a browser dials.
+  assert.deepEqual(selectServerDialableRelayBootstrapMultiaddrs(addrs, 10), [S_TCP, S_QUIC]);
+  assert.deepEqual(selectServerDialableRelayBootstrapMultiaddrs(addrs, 1), [S_TCP]);
+  assert.deepEqual(selectServerDialableRelayBootstrapMultiaddrs(addrs, 0), []);
+  // Without QUIC: TCP only. Without TCP: QUIC. Without either: nothing.
+  assert.deepEqual(selectServerDialableRelayBootstrapMultiaddrs([S_PROXY, S_WEBRTC, S_WS, S_TCP]), [S_TCP]);
+  assert.deepEqual(selectServerDialableRelayBootstrapMultiaddrs([S_PROXY, S_WEBRTC, S_WS, S_QUIC]), [S_QUIC]);
+  assert.deepEqual(selectServerDialableRelayBootstrapMultiaddrs([S_PROXY, S_WEBRTC, S_WS]), []);
+});
+
+test("one server address of each kind comes before a second, and the given order decides within a kind", () => {
+  assert.deepEqual(selectServerDialableRelayBootstrapMultiaddrs([S_TCP, S_TCP_2, S_QUIC]), [S_TCP, S_QUIC]);
+  assert.deepEqual(selectServerDialableRelayBootstrapMultiaddrs([S_TCP, S_TCP_2, S_QUIC], 3), [S_TCP, S_QUIC, S_TCP_2]);
+  assert.deepEqual(
+    selectServerDialableRelayBootstrapMultiaddrs([S_QUIC_2, S_TCP_2, S_QUIC, S_TCP], 4),
+    [S_TCP_2, S_QUIC_2, S_TCP, S_QUIC],
+  );
+  assert.deepEqual(selectServerDialableRelayBootstrapMultiaddrs([S_TCP_2, S_TCP]), [S_TCP_2, S_TCP]);
+  assert.deepEqual(selectServerDialableRelayBootstrapMultiaddrs([S_TCP_2, S_TCP], 1), [S_TCP_2]);
+  // Equal addresses count once; one with white space around it is not of the form.
+  assert.deepEqual(selectServerDialableRelayBootstrapMultiaddrs([S_TCP, S_TCP, ` ${S_TCP} `, S_QUIC], 3), [S_TCP, S_QUIC]);
+  assert.deepEqual(selectServerDialableRelayBootstrapMultiaddrs([` ${S_TCP}`, `${S_QUIC}\n`, S_TCP_2], 3), [S_TCP_2]);
+});
+
+test("a registration of a relay with TCP and QUIC lists both after its browser addresses", () => {
+  const browser = [S_PROXY, S_PROXY_6, S_AUTOTLS];
+  const build = (extra = {}) =>
+    buildRelayBootstrapPostContent({
+      sender: "0xabc",
+      peerId: "12D3KooWPublic",
+      multiaddrs: [S_QUIC, S_TCP, ...browser],
+      browserMultiaddrs: [...browser, S_WS],
+      now: 1234,
+      ...extra,
+    }).content.multiaddrs;
+  assert.deepEqual(build(), [...browser, S_TCP, S_QUIC]);
+  assert.deepEqual(build({ serverMultiaddrLimit: 1 }), [...browser, S_TCP]);
+  assert.deepEqual(build({ serverMultiaddrLimit: 0 }), browser);
+  // A relay without QUIC lists TCP only: the plain WebSocket the cut left out stays out.
+  assert.deepEqual(build({ multiaddrs: [S_TCP, ...browser] }), [...browser, S_TCP]);
+  assert.deepEqual(build({ multiaddrs: browser }), browser);
+});
+
+test("server addresses are taken from multiaddrs, not from browserMultiaddrs", () => {
+  const list = buildRelayBootstrapPostContent({
+    sender: "0xabc",
+    peerId: "12D3KooWPublic",
+    multiaddrs: [S_PROXY],
+    browserMultiaddrs: [S_PROXY, S_TCP, S_QUIC],
+    now: 1234,
+  }).content.multiaddrs;
+  assert.deepEqual(list, [S_PROXY]);
+});
+
+test("createRelayBootstrapPost carries serverMultiaddrLimit into what it publishes", async () => {
+  const post = (extra = {}) =>
+    createRelayBootstrapPost({
+      sender: "0xabc",
+      peerId: "12D3KooWPublic",
+      multiaddrs: [S_TCP_2, S_QUIC, S_TCP],
+      browserMultiaddrs: [S_PROXY],
+      now: 1234,
+      hasher: async () => "hash",
+      ...extra,
+    }).then((message) => JSON.parse(message.item_content).content.multiaddrs);
+  assert.deepEqual(await post(), [S_PROXY, S_TCP_2, S_QUIC]);
+  assert.deepEqual(await post({ serverMultiaddrLimit: 1 }), [S_PROXY, S_TCP_2]);
+  assert.deepEqual(await post({ serverMultiaddrLimit: 3 }), [S_PROXY, S_TCP_2, S_QUIC, S_TCP]);
+  assert.deepEqual(await post({ serverMultiaddrLimit: 0 }), [S_PROXY]);
+});
+
+test("browser readers get what they got before the server addresses were listed", async () => {
+  // Each case: what the relay has (probe list, browser list).
+  const fullBrowser = [S_PROXY, S_PROXY_6, S_AUTOTLS, S_WS, S_WEBRTC];
+  const cases = [
+    { name: "TCP and QUIC", multiaddrs: [S_TCP, S_QUIC, S_PROXY, S_PROXY_6, S_AUTOTLS], browserMultiaddrs: fullBrowser },
+    { name: "no QUIC", multiaddrs: [S_TCP, S_PROXY], browserMultiaddrs: [S_PROXY, S_PROXY_6, S_AUTOTLS, S_WS] },
+    { name: "no QUIC, plain WebSocket listed", multiaddrs: [S_TCP], browserMultiaddrs: [S_PROXY, S_WS] },
+    { name: "four WebSockets and WebRTC", multiaddrs: [S_TCP, S_QUIC], browserMultiaddrs: [S_PROXY, S_PROXY_6, S_AUTOTLS, S_WS, S_WEBRTC] },
+    { name: "neither", multiaddrs: [S_PROXY], browserMultiaddrs: fullBrowser },
+    { name: "no browser list", multiaddrs: [S_TCP, S_QUIC, S_PROXY, S_WS, S_WEBRTC] },
+    { name: "a wide server limit", multiaddrs: [S_TCP, S_TCP_2, S_QUIC, S_QUIC_2], browserMultiaddrs: fullBrowser, serverMultiaddrLimit: 10 },
+  ];
+  const readers = [{}, { allowInsecureWebSockets: true }];
+  for (const { name, serverMultiaddrLimit, ...relay } of cases) {
+    const contentWith = (limit) =>
+      buildRelayBootstrapPostContent({ sender: "0xabc", peerId: "12D3KooWPublic", ...relay, serverMultiaddrLimit: limit })
+        .content;
+    const read = (content, options) =>
+      discoverAlephBootstrapMultiaddrs({
+        ...options,
+        fetch: async () => ({
+          ok: true,
+          status: 200,
+          json: async () => ({ posts: [{ hash: "h", item_hash: "h", address: "0xabc", type: "relay-bootstrap-v2", content }] }),
+        }),
+      });
+    const before = contentWith(0);
+    const after = contentWith(serverMultiaddrLimit);
+    for (const options of readers) {
+      assert.deepEqual(await read(after, options), await read(before, options), `${name} ${JSON.stringify(options)}`);
+    }
+    // And the browser part of the list is the list of before.
+    assert.deepEqual(after.multiaddrs.slice(0, before.multiaddrs.length), before.multiaddrs, name);
+    assert.ok(after.multiaddrs.slice(before.multiaddrs.length).every(isServerDialableMultiaddr), name);
+    assert.ok(!after.multiaddrs.slice(before.multiaddrs.length).some((addr) => isBrowserDialableMultiaddr(addr, { allowInsecureWebSockets: true })), name);
+  }
+});
+
+test("the relay proof covers the server addresses, and a browser reader never receives them", async () => {
+  const owner = privateKeyToAccount(
+    "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  );
+  const publisher = privateKeyToAccount(
+    "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  );
+  const signer = async (address, payload) =>
+    (address.toLowerCase() === owner.address.toLowerCase() ? owner : publisher).signMessage({
+      message: payload,
+    });
+  const now = Date.now();
+  const peerId = "12D3KooWServerAddr";
+  const multiaddrs = [
+    `/ip4/93.186.192.85/tcp/24001/p2p/${peerId}`,
+    `/ip4/93.186.192.85/udp/24004/quic-v1/p2p/${peerId}`,
+  ];
+  const browserMultiaddrs = [`/dns4/relay.example.com/tcp/443/tls/ws/p2p/${peerId}`];
+  const authorization = await signRelayBootstrapAuthorization({
+    ownerAddress: owner.address,
+    publisherAddress: publisher.address,
+    peerId,
+    issuedAt: now - 1_000,
+    signer,
+  });
+  const relayProof = await signRelayBootstrapProof({
+    publisherAddress: publisher.address,
+    peerId,
+    multiaddrs,
+    browserMultiaddrs,
+    updatedAt: now,
+    signer,
+  });
+  const published = buildRelayBootstrapPostContent({
+    sender: publisher.address,
+    peerId,
+    multiaddrs,
+    browserMultiaddrs,
+    ownerAddress: owner.address,
+    publisherAddress: publisher.address,
+    authorization,
+    relayProof,
+    now,
+  });
+  assert.deepEqual(published.content.multiaddrs, [...browserMultiaddrs, ...multiaddrs]);
+  assert.equal(
+    relayProof.payload.multiaddrsHash,
+    relayBootstrapMultiaddrsHash(published.content.multiaddrs),
+  );
+  assert.deepEqual(await verifyRelayBootstrapDualKeyContent(published.content), {
+    ok: true,
+    errors: [],
+  });
+
+  // The proof is over the whole list: a record with the server address taken
+  // out, or another put in its place, does not verify.
+  const withoutServer = { ...published.content, multiaddrs: browserMultiaddrs };
+  assert.equal((await verifyRelayBootstrapDualKeyContent(withoutServer)).ok, false);
+
+  const fetch = async () => ({
+    ok: true,
+    status: 200,
+    async json() {
+      return {
+        posts: [
+          {
+            hash: "hash-server",
+            item_hash: "item-server",
+            address: publisher.address,
+            type: "relay-bootstrap-v2",
+            ref: "simple-todo-bootstrap",
+            content: published.content,
+          },
+        ],
+      };
+    },
+  });
+  assert.deepEqual(
+    await discoverAlephBootstrapMultiaddrs({ fetch, requireDualKeyAttestation: true }),
+    browserMultiaddrs,
+  );
+  assert.deepEqual(
+    await discoverAlephBootstrapMultiaddrs({
+      fetch,
+      requireDualKeyAttestation: true,
+      allowInsecureWebSockets: true,
+    }),
+    browserMultiaddrs,
+  );
+  assert.deepEqual(
+    await discoverAlephBootstrapMultiaddrs({
+      fetch,
+      requireDualKeyAttestation: true,
+      browserDialableOnly: false,
+    }),
+    [...browserMultiaddrs, ...multiaddrs],
+  );
 });
 
 test("buildRelayBootstrapPostContent can carry dual-key authorization metadata", () => {
@@ -852,6 +1130,8 @@ test("compact relay proofs verify against signed multiaddr hashes", async () => 
     "/dns4/relay-proof.example.com/tcp/443/tls/ws/p2p/12D3KooWProof",
     "/dns6/relay-proof.example.com/tcp/443/tls/ws/p2p/12D3KooWProof",
   ];
+  // What the registration lists: the browser addresses, then the server one.
+  const published = [...addrs, "/ip4/93.186.192.85/tcp/9095/p2p/12D3KooWProof"];
   const authorization = await signRelayBootstrapAuthorization({
     ownerAddress: owner.address,
     publisherAddress: publisher.address,
@@ -865,7 +1145,7 @@ test("compact relay proofs verify against signed multiaddr hashes", async () => 
   const proof = await signRelayBootstrapProof({
     publisherAddress: publisher.address,
     peerId: "12D3KooWProof",
-    multiaddrs: ["/ip4/203.0.113.10/tcp/9095/p2p/12D3KooWProof"],
+    multiaddrs: ["/ip4/93.186.192.85/tcp/9095/p2p/12D3KooWProof"],
     browserMultiaddrs: addrs,
     registrationId: "relay:proof",
     profile: "orbitdb-relay",
@@ -878,7 +1158,7 @@ test("compact relay proofs verify against signed multiaddr hashes", async () => 
   assert.equal(proof.payload.browserMultiaddrs, undefined);
   assert.equal(
     proof.payload.multiaddrsHash,
-    relayBootstrapMultiaddrsHash(addrs),
+    relayBootstrapMultiaddrsHash(published),
   );
 
   const verified = await verifyRelayBootstrapProof(proof, {
@@ -889,7 +1169,7 @@ test("compact relay proofs verify against signed multiaddr hashes", async () => 
 
   const contentVerified = await verifyRelayBootstrapDualKeyContent({
     peerId: "12D3KooWProof",
-    multiaddrs: addrs,
+    multiaddrs: published,
     registrationId: "relay:proof",
     profile: "orbitdb-relay",
     version: "0.4.0",
@@ -1090,6 +1370,8 @@ test("discoverAlephBootstrapMultiaddrs can be scoped to one registration", async
 const REGISTRY_PEER_ID = "12D3KooWRegistry";
 const REGISTRY_ADDR = `/dns4/relay-registry.example.com/tcp/443/tls/ws/p2p/${REGISTRY_PEER_ID}`;
 const REGISTRY_ID = "relay:orbitdb-relay:registry";
+// As a guest registers: the id ends in the instance its authorization names.
+const GUEST_REGISTRY_ID = `${REGISTRY_ID}:${"ab".repeat(32)}`;
 const registryOwner = privateKeyToAccount(
   "0x8888888888888888888888888888888888888888888888888888888888888888",
 );
@@ -1188,7 +1470,7 @@ async function guestSignedRegistration({ version = null, updatedAt = Date.now() 
     ownerAddress: registryOwner.address,
     publisherAddress: registryPublisher.address,
     peerId: REGISTRY_PEER_ID,
-    registrationId: REGISTRY_ID,
+    registrationId: GUEST_REGISTRY_ID,
     profile: "orbitdb-relay",
     instanceItemHash: "ab".repeat(32),
     issuedAt: updatedAt - 60_000,
@@ -1196,7 +1478,7 @@ async function guestSignedRegistration({ version = null, updatedAt = Date.now() 
   const proofPayload = {
     peerId: REGISTRY_PEER_ID,
     multiaddrs: [REGISTRY_ADDR],
-    registrationId: REGISTRY_ID,
+    registrationId: GUEST_REGISTRY_ID,
     profile: "orbitdb-relay",
     version,
     updatedAt,
@@ -1205,7 +1487,7 @@ async function guestSignedRegistration({ version = null, updatedAt = Date.now() 
     peerId: REGISTRY_PEER_ID,
     multiaddrs: [REGISTRY_ADDR],
     browserMultiaddrs: null,
-    registrationId: REGISTRY_ID,
+    registrationId: GUEST_REGISTRY_ID,
     profile: "orbitdb-relay",
     version,
     ownerAddress: registryOwner.address,
@@ -1336,7 +1618,7 @@ test("an owner authorization signed in the guest, nulls and all, verifies after 
     ownerAddress: registryOwner.address,
     publisherAddress: registryPublisher.address,
     peerId: REGISTRY_PEER_ID,
-    registrationId: REGISTRY_ID,
+    registrationId: GUEST_REGISTRY_ID,
     profile: "orbitdb-relay",
     version: null,
     instanceItemHash: null,

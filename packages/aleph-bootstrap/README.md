@@ -21,12 +21,16 @@ It is designed for two complementary jobs:
 - `unsupportedRelayBootstrapReason(post)`
 - `filterRelayBootstrapPostsByRegistration(posts, registrationId?)`
 - `filterPublicMultiaddrs(addrs, options?)`
+- `selectCompactRelayBootstrapMultiaddrs(addrs, limit?)` — the browser addresses a registration lists
+- `selectServerDialableRelayBootstrapMultiaddrs(addrs, limit?)`, `isServerDialableMultiaddr(addr)` — the addresses a registration lists for servers that dial by IP: plain TCP first (the one a deploy checks as required), then QUIC, two by default, and never a kind a browser dials
 - `createRelayBootstrapPost(options)`
 - `signRelayBootstrapAuthorization(args)`
 - `signRelayBootstrapProof(args)`
 - `verifyRelayBootstrapAuthorization(record)`
 - `verifyRelayBootstrapProof(record, options?)`
 - `verifyRelayBootstrapDualKeyContent(content, options?)`
+- `recoverRelayBootstrapOwnerAddress(authorization)`
+- `selectTrustedRelayBootstrapPosts(posts, options?)`
 - `relayBootstrapTrustMode(content)`
 
 ## Default Aleph convention
@@ -52,6 +56,15 @@ By default, discovery will:
 - accept wallet-signed v2 posts
 - verify dual-key records when they are present
 - ignore malformed or invalid dual-key records
+- check first and choose afterwards: of the records of one registration, take
+  the newest that passes the checks the caller asked for, so a newer record
+  that fails a check does not stand in for an older one that passes. This
+  holds among the pages read: discovery stops at the first page after which
+  it has a relay to return, and reads at most `maxPages` pages
+- accept an owner authorization only for the registration, profile and
+  instance it was signed for. An authorization counts for as much as it
+  names: one that names none of the three counts for any registration of that
+  publisher and peer ID, so a signer that means one registration names it
 
 ## Scoping discovery
 
@@ -101,6 +114,30 @@ const list = await discoverAlephBootstrapMultiaddrs({
   requireDualKeyAttestation: true,
 })
 ```
+
+A reader can also name the owner it trusts:
+
+```ts
+const list = await discoverAlephBootstrapMultiaddrs({
+  trustedOwnerAddresses: ['0xYourOwnerAddress'],
+})
+```
+
+A record then counts only when its dual-key attestation verifies and the
+address recovered from the signature of its owner authorization is one of the
+named ones; the `ownerAddress` field alone does not make a record count. Naming
+owners requires the attestation. Addresses are compared without regard to
+letter case.
+
+An entry that is not an EVM address is skipped, and nothing throws. An empty
+list, or a list with no valid address, restricts nothing: it counts as the
+option not being set, and records of every owner are accepted. So check the
+value you pass: a mistyped address leaves no owner restriction in place.
+Values that look right and restrict nothing are several addresses joined with
+commas in one string (pass a list), an address without its `0x`, and a value
+that is neither a string nor an array, such as a `Set` (pass `[...set]`).
+`alephBootstrapDiscovery` says so in its libp2p log (`le-space:aleph-bootstrap`),
+once, when entries were skipped or the list names no valid address.
 
 ## Remembering relays between starts
 
@@ -163,6 +200,9 @@ What is stored, and how far it is trusted:
 - on every load each record is verified again like a fresh one
   (`verifyDualKeyAttestation`, default on) and dropped when it is older than
   `maxAgeMs` (default 24 h): an address edited in storage is not dialled;
+- `requireDualKeyAttestation` and `trustedOwnerAddresses` apply to remembered
+  records as they do to records read from Aleph, also when the cache was made
+  by the caller and filled by an earlier start without them;
 - a refresh that fails or finds nothing leaves the cache as it was, and a
   storage that throws reads as empty.
 

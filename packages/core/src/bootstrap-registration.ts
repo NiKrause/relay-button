@@ -1,6 +1,7 @@
 import {
   createRelayBootstrapPost,
   fetchAlephBootstrapPosts,
+  filterPublicMultiaddrs,
   DEFAULT_ALEPH_API_HOST,
   signRelayBootstrapAuthorization,
   signRelayBootstrapProof,
@@ -279,8 +280,13 @@ export async function publishRelayBootstrapRegistration(args: {
     response,
     httpStatus,
     publishedMultiaddrs: content.content?.multiaddrs ?? [],
+    // The list also carries an address for servers; this is its browser part.
     publishedBrowserMultiaddrs:
-      content.content?.browserMultiaddrs ?? content.content?.multiaddrs ?? [],
+      content.content?.browserMultiaddrs ??
+      filterPublicMultiaddrs(content.content?.multiaddrs ?? [], {
+        browserDialableOnly: true,
+        allowInsecureWebSockets: true,
+      }),
     forgottenHashes,
     forgetResult,
   };

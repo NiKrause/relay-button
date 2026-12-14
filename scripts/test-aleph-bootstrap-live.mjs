@@ -7,7 +7,8 @@ import {
   DEFAULT_ALEPH_BOOTSTRAP_CHANNEL,
   DEFAULT_ALEPH_BOOTSTRAP_POST_TYPE,
   discoverAlephBootstrapMultiaddrs,
-  fetchAlephBootstrapPosts
+  fetchAlephBootstrapPosts,
+  selectServerDialableRelayBootstrapMultiaddrs
 } from '../packages/aleph-bootstrap/src/index.ts'
 import { publishRelayBootstrapRegistration } from '../packages/core/src/bootstrap-registration.ts'
 import { createPrivateKeyIdentity } from '../packages/node/src/signer.ts'
@@ -127,7 +128,13 @@ async function main() {
   })
 
   assert.equal(publication.status, 'published')
-  assert.deepEqual(publication.publishedMultiaddrs, browserMultiaddrs)
+  // The list is the browser addresses, then the server addresses among the
+  // given ones: plain TCP or QUIC on a public IP. The default addresses are
+  // in a documentation range, so with them the list is the browser part alone.
+  assert.deepEqual(publication.publishedMultiaddrs, [
+    ...browserMultiaddrs,
+    ...selectServerDialableRelayBootstrapMultiaddrs([...publicMultiaddrs, ...localOnlyMultiaddrs])
+  ])
   assert.deepEqual(publication.publishedBrowserMultiaddrs, browserMultiaddrs)
 
   async function fetchState() {
@@ -218,7 +225,13 @@ async function main() {
   })
 
   assert.equal(refreshedPublication.status, 'published')
-  assert.deepEqual(refreshedPublication.publishedMultiaddrs, refreshedBrowserMultiaddrs)
+  assert.deepEqual(refreshedPublication.publishedMultiaddrs, [
+    ...refreshedBrowserMultiaddrs,
+    ...selectServerDialableRelayBootstrapMultiaddrs([
+      ...refreshedPublicMultiaddrs,
+      ...localOnlyMultiaddrs
+    ])
+  ])
   assert.deepEqual(
     refreshedPublication.publishedBrowserMultiaddrs,
     refreshedBrowserMultiaddrs
