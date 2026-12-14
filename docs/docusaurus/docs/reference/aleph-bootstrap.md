@@ -324,11 +324,17 @@ const list = await discoverAlephBootstrapMultiaddrs()
 
 By default, discovery:
 
-- queries `https://api2.aleph.im/api/v0/posts.json`
+- queries `https://api.aleph.im/api/v0/posts.json` (`apiHost` changes the
+  host)
 - loads only `relay-bootstrap-v2` posts
-- fails clearly if the API returns a legacy `relay-bootstrap` record
-- skips entries older than 7 days
-- keeps only the newest fresh record per relay identity
+- skips a legacy `relay-bootstrap` record, or one of another type, and reads
+  on; `onUnsupportedPost` is told which record was skipped and why
+- skips entries older than 24 hours (`maxAgeMs`)
+- takes, per relay identity, the newest fresh record that passes the checks
+  the caller asked for; see the implementation detail below
+- reads the list in pages of 50 (`pagination`), at most 5 (`maxPages`), and
+  stops at the first page after which it has a relay to return; see
+  [Pages](#pages)
 - sorts fetched records by recency client-side, even though Aleph currently
   returns page 1 newest-first for this query
 - deduplicates the returned multiaddrs
@@ -336,7 +342,7 @@ By default, discovery:
 
 Important caveat:
 
-- the 7-day cutoff is our application-level freshness rule
+- the 24-hour cutoff is our application-level freshness rule
 - we still do not have source-backed proof from Aleph's public docs about when
   ordinary bootstrap `POST` messages are automatically pruned, if ever
 - relays should eventually republish and forget their own old bootstrap records
@@ -354,6 +360,30 @@ Current implementation detail:
   the same way
 - invalid dual-key records are ignored during discovery
 - wallet-signed v2 records are accepted by default
+
+#### Pages
+
+The choice is made among the records of the pages that were read, not among
+all records of the list. Discovery reads page 1, chooses, and returns as soon
+as the pages read so far yield at least one address; it reads the next page
+only when they yield none, up to `maxPages`.
+
+So "a newer record that fails a check does not stand in for an older one that
+passes" holds within the pages read:
+
+- when the older record that passes is on a later page and the pages before it
+  yield no relay at all, discovery reads on and finds it
+- when another registration on an earlier page already yields a relay,
+  discovery returns that relay and does not read the page the older record is
+  on; that registration is then missing from the result, and no record that
+  failed a check is returned in its place
+- a record beyond page `maxPages` (by default the 250 newest posts) is not
+  read at all
+
+A reader that wants one registration and not whichever comes first scopes the
+read with `registrationId`, which makes every earlier page that does not hold
+it yield nothing, so reading continues to the page that does. A larger
+`pagination` (for example 200) reads more records with the first request.
 
 Current UI state handling also relies on `registrationId`:
 
@@ -411,6 +441,14 @@ How `trustedOwnerAddresses` behaves:
   as the option not being set, and records of every owner are accepted as
   without it. A mistyped address therefore leaves the reader without an owner
   restriction, not without relays
+- two values that look right and restrict nothing: several addresses joined
+  with commas in one string (`'0xAb…,0xCd…'`; pass a list instead), and an
+  address written without its `0x`
+- the authorization has to be for this record. Whatever of `registrationId`,
+  `profile` and `instanceItemHash` the owner signed has to be that of the
+  record that carries the authorization, so an authorization given for one
+  registration does not count under another. The instance is compared with
+  the item hash the registration id ends in. The version is not compared
 - `alephBootstrapDiscovery` writes one line to its libp2p log
   (`le-space:aleph-bootstrap`) when entries were skipped, and one when the
   list names no valid address; the other functions report nothing

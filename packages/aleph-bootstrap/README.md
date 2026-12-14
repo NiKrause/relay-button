@@ -58,7 +58,11 @@ By default, discovery will:
 - ignore malformed or invalid dual-key records
 - check first and choose afterwards: of the records of one registration, take
   the newest that passes the checks the caller asked for, so a newer record
-  that fails a check does not stand in for an older one that passes
+  that fails a check does not stand in for an older one that passes. This
+  holds among the pages read: discovery stops at the first page after which
+  it has a relay to return, and reads at most `maxPages` pages
+- accept an owner authorization only for the registration, profile and
+  instance it was signed for
 
 ## Scoping discovery
 
@@ -126,7 +130,9 @@ letter case.
 An entry that is not an EVM address is skipped, and nothing throws. An empty
 list, or a list with no valid address, restricts nothing: it counts as the
 option not being set, and records of every owner are accepted. So check the
-value you pass: a mistyped address leaves no owner restriction in place.
+value you pass: a mistyped address leaves no owner restriction in place. Two
+values that look right and restrict nothing are several addresses joined with
+commas in one string (pass a list) and an address without its `0x`.
 `alephBootstrapDiscovery` says so in its libp2p log (`le-space:aleph-bootstrap`),
 once, when entries were skipped or the list names no valid address.
 

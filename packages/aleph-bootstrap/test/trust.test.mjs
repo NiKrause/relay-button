@@ -683,3 +683,17 @@ test("the choice is made among the pages read: reading stops at the first page t
     [addrOf("second.example.com", OTHER_PEER), addrOf("older.example.com")],
   );
 });
+
+test("addresses joined with commas, or written without 0x, restrict nothing", async () => {
+  const now = Date.now();
+  const contents = [
+    await attested({ host: "other.example.com", updatedAt: now - 1_000, signedBy: otherOwner, publishedBy: otherPublisher }),
+  ];
+  for (const trustedOwnerAddresses of [
+    `${owner.address},${otherPublisher.address}`,
+    owner.address.slice(2),
+    [owner.address.slice(2)],
+  ]) {
+    assert.deepEqual(await discover(contents, { trustedOwnerAddresses }), [addrOf("other.example.com")]);
+  }
+});
