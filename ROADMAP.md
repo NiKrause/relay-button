@@ -1,5 +1,154 @@
 # Roadmap
 
+## 0.13.0 — a registration lists TCP and QUIC for servers; readers check before they choose and can name the owner they trust
+
+**`@le-space/aleph-bootstrap`, `@le-space/rootfs` (`orbitdb-relay` guest):
+addresses for servers.** A relay's registration listed browser addresses
+only: host names and TLS WebSockets, at most three per transport. A reader
+that is not a browser, such as a relay that reads the list to find other
+relays, dials by public IP and found nothing in it that it could use.
+
+A registration now lists its browser addresses as before, followed by up to
+two server addresses: plain TCP, `/ip4/<ip>/tcp/<port>/p2p/<peer id>`, then
+QUIC, `/ip4/<ip>/udp/<port>/quic-v1/p2p/<peer id>`. A deployment of today goes
+from three addresses to five. TCP comes first because it is the address a
+deploy checks from outside as required. A relay without a public QUIC address
+lists TCP only, and a registration without a browser address is still not
+published.
+
+A server address is one of these two kinds only, on a public IP literal, with
+a port from 1 to 65535 and nothing before or after the exact form. The rule
+and its IP ranges are written out in the guest script, in the package and in
+the reference page (`reference/aleph-bootstrap.md`), and one table of
+addresses runs through both implementations in the tests. New in the
+package: `isServerDialableMultiaddr`,
+`selectServerDialableRelayBootstrapMultiaddrs` and the option
+`serverMultiaddrLimit` (default 2; 1 lists TCP only, 0 none). On a guest the
+number is `ALEPH_BOOTSTRAP_SERVER_MULTIADDR_LIMIT` in the environment of the
+refresh process.
+
+Browser readers get the addresses they got before: a server address is never
+of a kind a browser dials, so discovery with `browserDialableOnly` at its
+default returns the same list, with and without `allowInsecureWebSockets`.
+Records written by the new guest script verify with 0.12.15, and records
+written by the previous script verify with 0.13.0.
+
+**`@le-space/aleph-bootstrap`: check first, then choose.** Discovery took the
+newest record of each registration and checked it afterwards, so a newer
+record that failed a check stood in for an older one that passed, and the
+registration was left out. It now takes, of the current records of one
+registration, the newest that is in scope (`profile`, `registrationId`) and
+passes the trust checks the caller asked for.
+`selectTrustedRelayBootstrapPosts` makes this choice for records a caller
+fetched itself; `selectCurrentRelayBootstrapPosts` is unchanged and stays the
+unchecked view of the channel.
+
+The choice is made among the pages discovery reads: it still stops at the
+first page that yields a relay and reads at most `maxPages` pages. The
+reference has a section, Pages, on what that means.
+
+**`@le-space/aleph-bootstrap`: `trustedOwnerAddresses`.** A reader can name the
+owner address or addresses it trusts, on discovery, cached discovery,
+`alephBootstrapDiscovery`, `createAlephRelayCache` and
+`verifyRelayBootstrapDualKeyContent`. A record then counts only when its
+dual-key attestation verifies and the address recovered from the signature of
+its owner authorization is one of the named ones. Naming owners requires the
+attestation; addresses are compared without regard to letter case;
+`recoverRelayBootstrapOwnerAddress` returns the signer of an authorization.
+
+The list is read leniently. An entry that is not an EVM address is skipped and
+nothing throws, and an empty list, or one with no valid address, restricts
+nothing. Values that look right and restrict nothing are several addresses
+joined with commas in one string, an address without its `0x`, and a `Set` in
+place of an array. `alephBootstrapDiscovery` writes one line to its libp2p log
+when entries were skipped and one when the list names no valid address.
+
+Remembered records go through the same checks when they are loaded: cached
+discovery applies `requireDualKeyAttestation`, `verifyDualKeyAttestation` and
+`trustedOwnerAddresses` to what any cache returns.
+
+**`@le-space/aleph-bootstrap`: an owner authorization counts for the
+registration it names.** `verifyRelayBootstrapDualKeyContent` compared the
+authorization's publisher and peer ID with the record, and nothing else of
+what the owner signed. Whatever of `registrationId`, `profile` and
+`instanceItemHash` the authorization carries now has to be that of the record
+that carries it; the instance is compared with the item hash the registration
+id ends in. An authorization that names none of the three counts for any
+registration of that publisher and peer ID, so a signer that means one
+registration names it. Measured read-only on the public list on 2026-12-14
+(250 newest posts): 117 dual-key records, 111 verify with 0.12.15 and the same
+111 verify with this check.
+
+**Reading costs less with trusted owners named.** A record is checked once in
+a read, the owner is recovered once, and a record that names another owner
+needs no signature work. One registration with 249 newer records of another
+owner before the trusted one: 3014 ms before, 6 ms after, in Node.
+
+**Docs.** The reference listed defaults the code does not have. It now says
+what is true: the host is `api.aleph.im`, a record of another type is skipped
+and reported, and a registration is current for 24 hours. The pages that said
+7 days were wrong about the code, which has used 24 hours
+(`DEFAULT_BOOTSTRAP_MAX_AGE_MS`) all along; no window changed in this release.
+
+**`@le-space/ui`, `@le-space/browser`: deploy the newest recorded
+deployment.** The deploy button needed a `rootfs-manifest.json` that somebody
+kept up to date by hand, and `orbitdb-relay` publishes none. A deploy workflow
+that ends well already records what it deployed in an Aleph aggregate under
+the address that deploys. The new prop `latestDeploymentFrom` reads that
+record: of the entries with the given `vmName` it takes the newest by
+`deployed_at` (run id and attempt, compared as numbers), passes over an entry
+whose rootfs `STORE` is not `processed` for the newest one that is, and builds
+the manifest the panel deploys. Ports, image size and guest configuration are
+those of the profile; for `orbitdb-relay` they are built in and equal its
+reference contract.
+
+The order of sources is `manifestJson`, then `latestDeploymentFrom`, then
+`manifestUrl`. When the record cannot be read or holds nothing deployable, the
+panel reads `manifestUrl` and says so. It now shows the image and its version,
+for example `orbitdb-relay v0.11.2`, and which source it came from
+(`manifestVersionLabel` and `manifestSource` in the controller state). The
+address is the host's choice: none is built into the packages. Without the
+prop nothing changes. `@le-space/browser` exports `loadLatestDeploymentManifest`
+and its parts for hosts that do not use the panel.
+
+Unchanged, and worth knowing: `requireDualKeyAttestation` still defaults to
+`false` ([#108](https://github.com/NiKrause/relay-button/issues/108)), and
+without `trustedOwnerAddresses` every owner is accepted as before. The
+`uc-go-peer` guest publishes its three best browser addresses as before.
+
+### Moving from `^0.12` to `^0.13`
+
+A `^0.12` range does not take 0.13.0; the dependency has to be raised. For an
+app that only reads the list with default options, nothing else changes.
+What to look at:
+
+- **A reader with `browserDialableOnly: false`** now also receives the TCP
+  and QUIC addresses of relays that list them. That is the point for a
+  server; a reader that expected WebSocket addresses only filters them itself.
+- **A caller of `verifyRelayBootstrapDualKeyContent`**, or a reader that
+  requires the attestation, no longer accepts an authorization under another
+  registration, profile or instance than the one it names. Records of the
+  `orbitdb-relay` guest and of `publishRelayBootstrapRegistration` are not
+  affected.
+- **A publisher that signs with `signRelayBootstrapProof` and builds the post
+  with `createRelayBootstrapPost` or `buildRelayBootstrapPostContent`** has to
+  take both from the same version: the proof now covers the browser addresses
+  and the server addresses. `@le-space/core` does.
+- **A reader that relied on the newest record of a registration being taken
+  whether or not it passed** gets the newest that passes. A registration that
+  was missing from a result because its newest record failed a check can now
+  appear.
+- **An app that wants only its own relays** can pass `trustedOwnerAddresses`.
+  Nothing requires it.
+- **A host of the deploy button** can drop its hand-kept manifest:
+  `latestDeploymentFrom={{ address: '0x…', vmName: 'orbitdb-relay' }}`, with
+  the address whose deployments it trusts. `manifestUrl` stays as the
+  fallback.
+
+A relay lists the server addresses once it runs an image built with this
+version. Running relays keep the script of their image until they are
+redeployed.
+
 ## 0.12.15 — a relay's registration is found again after it was redeployed
 
 **`@le-space/aleph-bootstrap`.** `registrationId` matched only an identical

@@ -1496,6 +1496,15 @@ export function SponsorRelayFab(props: SponsorRelayProps) {
                   state.manifest?.requiredPortForwards ?? [],
                 )}
               </div>
+              <div id="relay-rootfs-image">
+                Image{" "}
+                <strong>{state.manifestVersionLabel || "not loaded yet"}</strong>
+                {state.manifestSource ? (
+                  <span style={{ display: "block", fontSize: "0.75rem", lineHeight: 1.4 }}>
+                    {state.manifestSource.detail}
+                  </span>
+                ) : null}
+              </div>
             </div>
 
             {rootfsBlocked ? (

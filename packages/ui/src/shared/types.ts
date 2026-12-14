@@ -10,6 +10,8 @@ import type {
   Tier
 } from '../../../browser/src/types.ts'
 import type { CrnSource, CrnSourcePreference } from '../../../browser/src/aleph-api.ts'
+import type { LatestDeploymentSource } from '../../../browser/src/latest-deployment.ts'
+import type { ResolvedManifestSource } from './manifest-source'
 import type { DeploymentProgressEvent } from '../../../shared-types/src/deployment.ts'
 import type { FabCorner } from './fab-position'
 import type { AttestWasm } from "../../../browser/src/confidential.ts";
@@ -54,6 +56,13 @@ export interface SponsorRelayProps {
   debug?: boolean
   manifestUrl?: string
   manifestJson?: string
+  /**
+   * Deploy the image of the newest successful deployment recorded under an
+   * address the host trusts, for example
+   * `{ address: '0x…', vmName: 'orbitdb-relay' }`. Used when `manifestJson` is
+   * empty; `manifestUrl` is the fallback when the record cannot be read.
+   */
+  latestDeploymentFrom?: LatestDeploymentSource
   sshPublicKey?: string
   instanceName?: string
   ucanStoreBootstrap?: Partial<SponsorRelayUcanStoreBootstrapInput>
@@ -231,6 +240,10 @@ export interface SponsorRelayState {
   errorText: string | null
   manifestState: RootfsManifestState
   manifest: RootfsManifest | null
+  /** Which source the manifest came from; `null` until the first load. */
+  manifestSource: ResolvedManifestSource | null
+  /** The image and its version for display, for example `orbitdb-relay v0.11.2`; empty without a manifest. */
+  manifestVersionLabel: string
   rootfsResolution: RootfsResolution | null
   rootfsVerified: boolean
   rootfsHealth: SponsorRelayRootfsHealth

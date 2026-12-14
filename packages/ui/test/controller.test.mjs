@@ -1102,6 +1102,88 @@ test("controller falls back to the corechannel aggregate when crns.json is down"
   }
 });
 
+test("the panel deploys the newest recorded deployment and shows its version and source", async () => {
+  const originalFetch = globalThis.fetch;
+  const walletAddress = "0x1234000000000000000000000000000000000000";
+  const deployerAddress = "0x00000000000000000000000000000000000000d1";
+  const rootfsItemHash = "d".repeat(64);
+  const seenUrls = [];
+  const base = crnRefreshFetch(seenUrls, walletAddress, rootfsItemHash);
+  let aggregateStatus = 200;
+  globalThis.fetch = async (input, init) => {
+    const url = String(input);
+    if (url.includes("keys=uc-go-peer-successful-deployments")) {
+      assert.ok(url.includes(`/api/v0/aggregates/${deployerAddress}.json`));
+      if (aggregateStatus !== 200) return jsonResponse("unavailable", aggregateStatus);
+      return jsonResponse({
+        data: {
+          "uc-go-peer-successful-deployments": {
+            deployments: [
+              { vm_name: "orbitdb-relay", deployed_at: "9-1", rootfs_version: "orbitdb-relay-v0.10.0", rootfs_item_hash: "c".repeat(64) },
+              { vm_name: "orbitdb-relay", deployed_at: "100-1", rootfs_version: "orbitdb-relay-v0.11.2", rootfs_item_hash: rootfsItemHash },
+            ],
+          },
+        },
+      });
+    }
+    if (url.includes("rootfs-manifest.json")) {
+      return jsonResponse({
+        profile: "orbitdb-relay",
+        version: "orbitdb-relay-v0.9.0",
+        rootfsItemHash,
+        rootfsSizeMiB: 20480,
+        createdAt: "2026-06-18T00:00:00.000Z",
+      });
+    }
+    return base(input, init);
+  };
+
+  try {
+    const controller = crnRefreshController(walletAddress, rootfsItemHash, {
+      manifestUrl: "https://example.com/rootfs-manifest.json",
+      latestDeploymentFrom: { address: deployerAddress, vmName: "orbitdb-relay" },
+    });
+    controller.patch({ manifestJson: "" });
+    assert.equal(controller.getState().manifestSource, null);
+    assert.equal(controller.getState().manifestVersionLabel, "");
+
+    await controller.refresh();
+    let state = controller.getState();
+    assert.equal(state.manifestSource.kind, "latest-deployment");
+    assert.equal(state.manifestVersionLabel, "orbitdb-relay v0.11.2");
+    assert.equal(state.manifest.rootfsItemHash, rootfsItemHash);
+    assert.equal(state.manifest.requiredPortForwards.length, 7);
+    assert.equal(state.rootfsHealth.tone === "error", false);
+    assert.equal(seenUrls.some((entry) => entry.includes("rootfs-manifest.json")), false);
+
+    // The record cannot be read: the manifest URL is used, and the panel says so.
+    aggregateStatus = 503;
+    await controller.refresh();
+    state = controller.getState();
+    assert.equal(state.manifestSource.kind, "manifest-url");
+    assert.match(state.manifestSource.detail, /recorded deployments could not be used/);
+    assert.equal(state.manifestVersionLabel, "orbitdb-relay v0.9.0");
+
+    // Pasted JSON wins over both.
+    aggregateStatus = 200;
+    controller.patch({
+      manifestJson: JSON.stringify({
+        profile: "orbitdb-relay",
+        version: "orbitdb-relay-v0.1.0",
+        rootfsItemHash,
+        rootfsSizeMiB: 20480,
+        createdAt: "2026-06-18T00:00:00.000Z",
+      }),
+    });
+    await controller.refresh();
+    state = controller.getState();
+    assert.equal(state.manifestSource.kind, "manifest-json");
+    assert.equal(state.manifestVersionLabel, "orbitdb-relay v0.1.0");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("localStorage.LE_SPACE_CRN_SOURCE steers the CRN source at runtime", async () => {
   const originalFetch = globalThis.fetch;
   const originalLocalStorage = globalThis.localStorage;
