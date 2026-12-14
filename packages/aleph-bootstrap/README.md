@@ -21,6 +21,8 @@ It is designed for two complementary jobs:
 - `unsupportedRelayBootstrapReason(post)`
 - `filterRelayBootstrapPostsByRegistration(posts, registrationId?)`
 - `filterPublicMultiaddrs(addrs, options?)`
+- `selectCompactRelayBootstrapMultiaddrs(addrs, limit?)` — the browser addresses a registration lists
+- `selectServerDialableRelayBootstrapMultiaddrs(addrs, limit?)`, `isServerDialableMultiaddr(addr)` — the address a registration lists for servers that dial by IP
 - `createRelayBootstrapPost(options)`
 - `signRelayBootstrapAuthorization(args)`
 - `signRelayBootstrapProof(args)`

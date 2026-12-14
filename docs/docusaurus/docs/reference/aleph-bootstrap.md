@@ -54,10 +54,10 @@ through:
 does not publish relay bootstrap records. It exposes service discovery through
 guest metadata and `/.well-known/ucan-store.json` instead.
 
-Registrations use the compact `relay-bootstrap-v2` shape. It stores the
-browser-ready bootstrap list directly in `multiaddrs`, caps it to the best
-public browser-dialable candidates, and omits the duplicate
-`browserMultiaddrs` array.
+Registrations use the compact `relay-bootstrap-v2` shape. It stores one list
+in `multiaddrs` and omits the duplicate `browserMultiaddrs` array. The list
+holds the best public browser-dialable candidates, at most three per transport,
+followed by one address a server can dial by IP.
 
 The registration payload stores:
 
@@ -73,6 +73,26 @@ localhost-style addresses are filtered out before the Aleph `POST` is signed.
 Browser transports are preferred in this order:
 `/tcp/443/tls/ws`, other `/tls/ws`, WebTransport, WebRTC direct, then other
 websocket addresses.
+
+A browser dials every address it is given, which is why the browser part of
+the list is kept short. The server address is for readers that are not
+browsers, such as a relay that reads the registrations to find other relays.
+It is a public IP followed by plain TCP, a plain WebSocket, QUIC or WebRTC
+direct with its certhash, then the peer ID, with no host name and no TLS
+(`isServerDialableMultiaddr`). Plain TCP is preferred, because that is the port
+a deploy probes from outside. It is added after the browser addresses and never
+takes the place of one, and the relay proof signs the whole list.
+
+Browsers do not receive it: discovery with `browserDialableOnly` at its
+default returns browser addresses only. A reader that passes
+`browserDialableOnly: false` receives every address of the list.
+
+The `orbitdb-relay` guest publishes its list this way, and so do
+`createRelayBootstrapPost` and `signRelayBootstrapProof`. The guest setting
+`ALEPH_BOOTSTRAP_SERVER_MULTIADDR_LIMIT` and the helper option
+`serverMultiaddrLimit` set how many server addresses are listed (default 1,
+0 for none). The `uc-go-peer` guest publishes its three best browser addresses
+as before.
 
 ### Reading the channel: two scopes
 

@@ -39,8 +39,10 @@ test('publishRelayBootstrapRegistration signs and broadcasts filtered public boo
 
   assert.equal(result.status, 'published')
   assert.equal(result.itemHash, 'hash1234')
+  // the browser address, then the one a server dials by IP
   assert.deepEqual(result.publishedMultiaddrs, [
-    '/dns4/relay.example.com/tcp/443/tls/ws/p2p/12D3KooWPublic'
+    '/dns4/relay.example.com/tcp/443/tls/ws/p2p/12D3KooWPublic',
+    '/ip4/203.0.113.10/tcp/9095/p2p/12D3KooWPublic'
   ])
   assert.deepEqual(result.publishedBrowserMultiaddrs, [
     '/dns4/relay.example.com/tcp/443/tls/ws/p2p/12D3KooWPublic'

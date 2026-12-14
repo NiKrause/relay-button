@@ -46,6 +46,11 @@ DEFAULT_PROFILE = os.environ.get("ALEPH_BOOTSTRAP_PROFILE", "orbitdb-relay")
 MAX_PREVIOUS_PAGES = int(os.environ.get("ALEPH_BOOTSTRAP_MAX_PREVIOUS_PAGES", "5"))
 PAGINATION = int(os.environ.get("ALEPH_BOOTSTRAP_PAGINATION", "50"))
 COMPACT_MULTIADDR_LIMIT = int(os.environ.get("ALEPH_BOOTSTRAP_COMPACT_MULTIADDR_LIMIT", "3"))
+# A browser dials every address a registration lists, so the browser addresses
+# are kept to the best few per transport. A server reads the same registration
+# and dials by IP; it gets this many addresses of its own, beside the browser
+# ones and never in place of one. 0 announces none.
+SERVER_MULTIADDR_LIMIT = int(os.environ.get("ALEPH_BOOTSTRAP_SERVER_MULTIADDR_LIMIT", "1"))
 STALE_RECORD_MAX_AGE_SECONDS = int(
     os.environ.get("ALEPH_BOOTSTRAP_STALE_RECORD_MAX_AGE_SECONDS", str(6 * 60 * 60))
 )
@@ -197,6 +202,83 @@ def select_compact_multiaddrs(values: list[str]) -> list[str]:
         result.append(addr)
 
     return result
+
+
+# What may follow the IP in an address a server dials for a registration, best
+# first: plain TCP is the port every deploy checks from outside.
+SERVER_MULTIADDR_SHAPES = (
+    ("tcp",),
+    ("tcp", "ws"),
+    ("udp", "quic-v1"),
+    ("udp", "webrtc-direct", "certhash"),
+    ("udp", "webrtc-direct", "certhash", "certhash"),
+)
+MULTIADDR_PROTOCOLS_WITHOUT_VALUE = ("ws", "quic-v1", "webrtc-direct")
+
+
+def server_multiaddr_shape(addr: str) -> tuple[str, ...] | None:
+    """The transport of an address a server can dial by IP, or None.
+
+    Mirror of `isPublicDialAddress` in orbitdb-relay, which reads these
+    registrations to find other relays: a public IP, one of the transports in
+    SERVER_MULTIADDR_SHAPES, the peer ID, and nothing else. No host names and
+    no `/tls/`: those addresses are for browsers.
+    """
+    parts = split_multiaddr(addr)
+    if len(parts) < 6 or parts[0] not in ("ip4", "ip6") or parts[-2] != "p2p" or not parts[-1]:
+        return None
+    try:
+        ip = ipaddress.ip_address(parts[1])
+    except ValueError:
+        return None
+    if not ip.is_global or ip.is_multicast or ip.version != (4 if parts[0] == "ip4" else 6):
+        return None
+    if ip.version == 6 and ip not in ipaddress.ip_network("2000::/3"):
+        return None
+
+    names: list[str] = []
+    index = 2
+    end = len(parts) - 2
+    while index < end:
+        name = parts[index]
+        names.append(name)
+        if name in MULTIADDR_PROTOCOLS_WITHOUT_VALUE:
+            index += 1
+            continue
+        if index + 1 >= end:
+            return None
+        if name in ("tcp", "udp") and not parts[index + 1].isdigit():
+            return None
+        index += 2
+
+    shape = tuple(names)
+    return shape if shape in SERVER_MULTIADDR_SHAPES else None
+
+
+def select_server_multiaddrs(values: list[str]) -> list[str]:
+    """The addresses a server can dial by IP, best first, at most the limit."""
+    limit = max(0, SERVER_MULTIADDR_LIMIT)
+    ranked: list[tuple[int, int, str]] = []
+    for position, addr in enumerate(filter_public_multiaddrs(values)):
+        shape = server_multiaddr_shape(addr)
+        if shape is not None:
+            ranked.append((SERVER_MULTIADDR_SHAPES.index(shape), position, addr))
+    return [addr for _, _, addr in sorted(ranked)[:limit]]
+
+
+def select_published_multiaddrs(
+    multiaddrs: list[str], browser_multiaddrs: list[str]
+) -> tuple[list[str], list[str]]:
+    """What a registration lists, and the browser part of it.
+
+    The browser addresses come first and are chosen as before. The server
+    addresses follow; one that a browser can dial too is listed once.
+    """
+    browser_selected = select_compact_multiaddrs(browser_multiaddrs or multiaddrs)
+    if not browser_selected:
+        return [], []
+    server_selected = select_server_multiaddrs(multiaddrs + browser_multiaddrs)
+    return dedupe(browser_selected + server_selected), browser_selected
 
 
 def json_dumps(payload: object) -> str:
@@ -817,7 +899,12 @@ def attempt_publish(
     now_seconds = now_ms / 1000
     profile = env_values.get("ALEPH_BOOTSTRAP_PROFILE", DEFAULT_PROFILE).strip() or DEFAULT_PROFILE
     version = env_values.get("ALEPH_BOOTSTRAP_VERSION", "").strip() or None
-    published_multiaddrs = select_compact_multiaddrs(browser_multiaddrs or multiaddrs)
+    # One list for browsers and servers. A reader that wants browser addresses
+    # filters content.multiaddrs itself, and a server reads the same field.
+    # The relay proof below signs exactly this list.
+    published_multiaddrs, browser_selected_multiaddrs = select_published_multiaddrs(
+        multiaddrs, browser_multiaddrs
+    )
     # Intentionally left empty: consumers read content.multiaddrs (fallback),
     # and the relayProof signature is byte-order-sensitive — populating
     # browserMultiaddrs would change the signed payload shape. Cadence, not
@@ -826,7 +913,7 @@ def attempt_publish(
     if not published_multiaddrs:
         return None
     if require_secure_browser_dialable and not any(
-        is_secure_browser_dialable(addr) for addr in published_multiaddrs
+        is_secure_browser_dialable(addr) for addr in browser_selected_multiaddrs
     ):
         return None
 
@@ -922,7 +1009,7 @@ def attempt_publish(
         "sender": publisher_address,
         "peerId": peer_id,
         "publishedMultiaddrs": published_multiaddrs,
-        "publishedBrowserMultiaddrs": published_browser_multiaddrs or published_multiaddrs,
+        "publishedBrowserMultiaddrs": published_browser_multiaddrs or browser_selected_multiaddrs,
         "forgottenHashes": previous_hashes,
         "forgetStaleOlderThanSeconds": STALE_RECORD_MAX_AGE_SECONDS,
         "ownerAuthorizationPresent": owner_authorization is not None,

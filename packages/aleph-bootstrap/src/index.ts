@@ -11,6 +11,7 @@ export const DEFAULT_BOOTSTRAP_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 export const DEFAULT_BOOTSTRAP_PAGINATION = 50;
 export const DEFAULT_BOOTSTRAP_MAX_PAGES = 5;
 export const DEFAULT_BOOTSTRAP_COMPACT_MULTIADDR_LIMIT = 3;
+export const DEFAULT_BOOTSTRAP_SERVER_MULTIADDR_LIMIT = 1;
 export const RELAY_BOOTSTRAP_SIGNATURE_SCHEME = "personal_sign";
 
 /**
@@ -181,6 +182,8 @@ export interface CreateRelayBootstrapPostOptions {
   authorization?: RelayBootstrapAuthorizationRecord;
   relayProof?: RelayBootstrapProofRecord;
   compactMultiaddrLimit?: number;
+  /** See {@link selectServerDialableRelayBootstrapMultiaddrs}. Default 1; 0 lists none. */
+  serverMultiaddrLimit?: number;
   now?: number;
   hasher: (payload: string) => Promise<string> | string;
 }
@@ -253,8 +256,9 @@ function browserMultiaddrTransport(addr: string): string {
 }
 
 /**
- * Publish-side helper: pick the addresses a relay announces to the registry.
- * Plaintext `/ws` is kept here on purpose — announcing the port the relay
+ * Publish-side helper: pick the browser addresses a relay announces to the
+ * registry. A browser dials every address it is given, so the list is kept to
+ * the best few per transport. Plaintext `/ws` is kept here on purpose — announcing the port the relay
  * really serves is honest, and node peers can dial it. Browsers filter it out
  * again on the read side, where the https origin makes it undialable.
  */
@@ -291,6 +295,125 @@ export function selectCompactRelayBootstrapMultiaddrs(
   }
 
   return result;
+}
+
+/**
+ * What may follow the IP in an address a server dials for a registration, best
+ * first: plain TCP is the port every deploy checks from outside.
+ */
+const SERVER_MULTIADDR_SHAPES = [
+  "tcp",
+  "tcp/ws",
+  "udp/quic-v1",
+  "udp/webrtc-direct/certhash",
+  "udp/webrtc-direct/certhash/certhash",
+];
+const MULTIADDR_PROTOCOLS_WITHOUT_VALUE = new Set([
+  "ws",
+  "quic-v1",
+  "webrtc-direct",
+]);
+
+function serverMultiaddrShape(addr: string): string | null {
+  const parts = splitMultiaddr(addr.trim());
+  const family = parts[0];
+  const ip = parts[1] ?? "";
+  if (parts.length < 6 || (family !== "ip4" && family !== "ip6")) return null;
+  if (parts[parts.length - 2] !== "p2p" || !parts[parts.length - 1]) return null;
+  if (family === "ip4") {
+    const octets = ip.split(".");
+    if (octets.length !== 4 || octets.some((octet) => !/^\d{1,3}$/.test(octet))) return null;
+    if (Number(octets[0]) >= 224 || octets.some((octet) => Number(octet) > 255)) return null;
+  } else if (!/^[23][0-9a-f]{3}:/i.test(ip)) {
+    // global unicast (2000::/3) only
+    return null;
+  }
+  if (!isPublicMultiaddr(addr)) return null;
+
+  const names: string[] = [];
+  const end = parts.length - 2;
+  for (let index = 2; index < end; ) {
+    const name = parts[index];
+    names.push(name);
+    if (MULTIADDR_PROTOCOLS_WITHOUT_VALUE.has(name)) {
+      index += 1;
+      continue;
+    }
+    const value = parts[index + 1];
+    if (index + 1 >= end) return null;
+    if ((name === "tcp" || name === "udp") && !/^\d+$/.test(value)) return null;
+    index += 2;
+  }
+
+  const shape = names.join("/");
+  return SERVER_MULTIADDR_SHAPES.includes(shape) ? shape : null;
+}
+
+/**
+ * Whether a server can dial this address by IP: a public IP, then plain TCP,
+ * a plain WebSocket, QUIC or WebRTC direct with its certhash, then the peer
+ * ID, and nothing else. No host names and no `/tls/`: those addresses are for
+ * browsers. orbitdb-relay applies this rule (`isPublicDialAddress`) to the
+ * registrations it reads to find other relays.
+ */
+export function isServerDialableMultiaddr(addr: string): boolean {
+  return serverMultiaddrShape(addr) != null;
+}
+
+/**
+ * Publish-side helper: the addresses of a relay that a server can dial by IP,
+ * best first, at most `limit`. A registration lists them beside the browser
+ * addresses of {@link selectCompactRelayBootstrapMultiaddrs}, never in place
+ * of one. Browsers that read the registration filter them out again.
+ */
+export function selectServerDialableRelayBootstrapMultiaddrs(
+  addrs: readonly string[],
+  limit = DEFAULT_BOOTSTRAP_SERVER_MULTIADDR_LIMIT,
+): string[] {
+  return filterPublicMultiaddrs(addrs)
+    .map((addr, index) => ({ addr, index, shape: serverMultiaddrShape(addr) }))
+    .filter((entry) => entry.shape != null)
+    .map((entry) => ({
+      ...entry,
+      rank: SERVER_MULTIADDR_SHAPES.indexOf(entry.shape as string),
+    }))
+    .sort((left, right) =>
+      left.rank !== right.rank ? left.rank - right.rank : left.index - right.index,
+    )
+    .slice(0, Math.max(0, Math.floor(limit)))
+    .map((entry) => entry.addr);
+}
+
+/**
+ * What a registration lists: the compact browser addresses, then the server
+ * addresses. The post content and the relay proof both take their list from
+ * here, so the proof always covers what is published.
+ */
+function selectPublishedRelayBootstrapMultiaddrs(args: {
+  multiaddrs: readonly string[];
+  browserMultiaddrs?: readonly string[];
+  compactMultiaddrLimit?: number;
+  serverMultiaddrLimit?: number;
+}): string[] {
+  const fullMultiaddrs = filterPublicMultiaddrs(args.multiaddrs);
+  const fullBrowserMultiaddrs = args.browserMultiaddrs
+    ? filterPublicMultiaddrs(args.browserMultiaddrs, {
+        browserDialableOnly: true,
+        allowInsecureWebSockets: true,
+      })
+    : [];
+  const browserSelected = selectCompactRelayBootstrapMultiaddrs(
+    fullBrowserMultiaddrs.length > 0 ? fullBrowserMultiaddrs : fullMultiaddrs,
+    args.compactMultiaddrLimit,
+  );
+  if (browserSelected.length === 0) return [];
+  return dedupeMultiaddrs([
+    ...browserSelected,
+    ...selectServerDialableRelayBootstrapMultiaddrs(
+      [...fullMultiaddrs, ...fullBrowserMultiaddrs],
+      args.serverMultiaddrLimit,
+    ),
+  ]);
 }
 
 async function recoverAddressForSignature(
@@ -657,23 +780,12 @@ export function buildRelayBootstrapPostContent(args: {
   authorization?: RelayBootstrapAuthorizationRecord;
   relayProof?: RelayBootstrapProofRecord;
   compactMultiaddrLimit?: number;
+  serverMultiaddrLimit?: number;
   now?: number;
 }): RelayBootstrapPostContent {
   const now = args.now ?? Date.now() / 1000;
   const updatedAt = args.now ?? Date.now();
-  const fullMultiaddrs = filterPublicMultiaddrs(args.multiaddrs);
-  const fullBrowserMultiaddrs = args.browserMultiaddrs
-    ? filterPublicMultiaddrs(args.browserMultiaddrs, {
-        browserDialableOnly: true,
-        allowInsecureWebSockets: true,
-      })
-    : undefined;
-  const compactMultiaddrs = selectCompactRelayBootstrapMultiaddrs(
-    fullBrowserMultiaddrs && fullBrowserMultiaddrs.length > 0
-      ? fullBrowserMultiaddrs
-      : fullMultiaddrs,
-    args.compactMultiaddrLimit,
-  );
+  const compactMultiaddrs = selectPublishedRelayBootstrapMultiaddrs(args);
 
   return {
     type: DEFAULT_ALEPH_BOOTSTRAP_POST_TYPE,
@@ -724,6 +836,7 @@ export async function createRelayBootstrapPost(
     authorization: args.authorization,
     relayProof: args.relayProof,
     compactMultiaddrLimit: args.compactMultiaddrLimit,
+    serverMultiaddrLimit: args.serverMultiaddrLimit,
     now: nowMillis,
   });
   itemContent.time = nowSeconds;
@@ -799,21 +912,10 @@ export async function signRelayBootstrapProof(args: {
   version?: string;
   updatedAt?: number;
   compactMultiaddrLimit?: number;
+  serverMultiaddrLimit?: number;
   signer: RelayBootstrapProofSigner;
 }): Promise<RelayBootstrapProofRecord> {
-  const fullMultiaddrs = filterPublicMultiaddrs(args.multiaddrs);
-  const fullBrowserMultiaddrs = args.browserMultiaddrs
-    ? filterPublicMultiaddrs(args.browserMultiaddrs, {
-        browserDialableOnly: true,
-        allowInsecureWebSockets: true,
-      })
-    : undefined;
-  const compactMultiaddrs = selectCompactRelayBootstrapMultiaddrs(
-    fullBrowserMultiaddrs && fullBrowserMultiaddrs.length > 0
-      ? fullBrowserMultiaddrs
-      : fullMultiaddrs,
-    args.compactMultiaddrLimit,
-  );
+  const compactMultiaddrs = selectPublishedRelayBootstrapMultiaddrs(args);
   const payload: RelayBootstrapProofPayload = {
     peerId: args.peerId,
     multiaddrs: undefined,

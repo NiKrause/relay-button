@@ -13,9 +13,11 @@ import {
   filterRelayBootstrapPostsByRegistration,
   filterPublicMultiaddrs,
   isBrowserDialableMultiaddr,
+  isServerDialableMultiaddr,
   relayBootstrapMultiaddrsHash,
   relayBootstrapTrustMode,
   selectCompactRelayBootstrapMultiaddrs,
+  selectServerDialableRelayBootstrapMultiaddrs,
   signRelayBootstrapAuthorization,
   signRelayBootstrapProof,
   selectCurrentRelayBootstrapPosts,
@@ -117,7 +119,7 @@ test("a relay still announces the plaintext port it really serves", () => {
   ]);
 });
 
-test("buildRelayBootstrapPostContent emits only compact v2 browser addresses", () => {
+test("buildRelayBootstrapPostContent lists the browser addresses, then one a server dials by IP", () => {
   const content = buildRelayBootstrapPostContent({
     sender: "0xabc",
     peerId: "12D3KooWPublic",
@@ -134,10 +136,33 @@ test("buildRelayBootstrapPostContent emits only compact v2 browser addresses", (
 
   assert.deepEqual(content.content.multiaddrs, [
     "/dns4/relay.example.com/tcp/443/tls/ws/p2p/12D3KooWPublic",
+    "/ip4/203.0.113.10/tcp/9095/p2p/12D3KooWPublic",
   ]);
   assert.equal(content.content.browserMultiaddrs, undefined);
   assert.equal(content.type, DEFAULT_ALEPH_BOOTSTRAP_POST_TYPE);
   assert.equal(content.content.updatedAt, 1234);
+
+  const browserOnly = buildRelayBootstrapPostContent({
+    sender: "0xabc",
+    peerId: "12D3KooWPublic",
+    multiaddrs: ["/ip4/203.0.113.10/tcp/9095/p2p/12D3KooWPublic"],
+    browserMultiaddrs: ["/dns4/relay.example.com/tcp/443/tls/ws/p2p/12D3KooWPublic"],
+    serverMultiaddrLimit: 0,
+    now: 1234,
+  });
+  assert.deepEqual(browserOnly.content.multiaddrs, [
+    "/dns4/relay.example.com/tcp/443/tls/ws/p2p/12D3KooWPublic",
+  ]);
+});
+
+test("a registration without a browser address lists nothing", () => {
+  const content = buildRelayBootstrapPostContent({
+    sender: "0xabc",
+    peerId: "12D3KooWPublic",
+    multiaddrs: ["/ip4/203.0.113.10/tcp/9095/p2p/12D3KooWPublic"],
+    now: 1234,
+  });
+  assert.deepEqual(content.content.multiaddrs, []);
 });
 
 test("buildRelayBootstrapPostContent limits compact v2 addresses per transport", () => {
@@ -159,6 +184,8 @@ test("buildRelayBootstrapPostContent limits compact v2 addresses per transport",
   });
 
   assert.equal(content.type, DEFAULT_ALEPH_BOOTSTRAP_POST_TYPE);
+  // The server address is the seventh: every browser place is still taken by
+  // a browser address.
   assert.deepEqual(content.content.multiaddrs, [
     "/dns4/relay.example.com/tcp/443/tls/ws/p2p/12D3KooWPublic",
     "/dns6/relay.example.com/tcp/443/tls/ws/p2p/12D3KooWPublic",
@@ -166,6 +193,7 @@ test("buildRelayBootstrapPostContent limits compact v2 addresses per transport",
     "/ip4/203.0.113.10/udp/9095/quic-v1/webtransport/certhash/uEiWebTransport/p2p/12D3KooWPublic",
     "/ip4/203.0.113.10/udp/9096/webrtc-direct/certhash/uEiWebRtc/p2p/12D3KooWPublic",
     "/ip6/2001:db8::10/udp/9096/webrtc-direct/certhash/uEiWebRtc/p2p/12D3KooWPublic",
+    "/ip4/203.0.113.10/tcp/9095/p2p/12D3KooWPublic",
   ]);
   assert.equal(content.content.browserMultiaddrs, undefined);
   assert.deepEqual(selectCompactRelayBootstrapMultiaddrs(browserAddrs, 2), [
@@ -175,6 +203,157 @@ test("buildRelayBootstrapPostContent limits compact v2 addresses per transport",
     "/ip4/203.0.113.10/udp/9096/webrtc-direct/certhash/uEiWebRtc/p2p/12D3KooWPublic",
     "/ip6/2001:db8::10/udp/9096/webrtc-direct/certhash/uEiWebRtc/p2p/12D3KooWPublic",
   ]);
+});
+
+test("isServerDialableMultiaddr takes a public IP, a direct transport and a peer ID", () => {
+  for (const addr of [
+    "/ip4/93.186.192.85/tcp/24001/p2p/12D3KooWPublic",
+    "/ip4/93.186.192.85/tcp/24002/ws/p2p/12D3KooWPublic",
+    "/ip4/93.186.192.85/udp/24004/quic-v1/p2p/12D3KooWPublic",
+    "/ip4/93.186.192.85/udp/24003/webrtc-direct/certhash/uEiWebRtc/p2p/12D3KooWPublic",
+    "/ip6/2a01:4f9:c010:1::1/tcp/9091/p2p/12D3KooWPublic",
+  ]) {
+    assert.equal(isServerDialableMultiaddr(addr), true, addr);
+  }
+  for (const addr of [
+    "/dns4/relay.example.com/tcp/443/tls/ws/p2p/12D3KooWPublic",
+    "/dns4/relay.example.com/tcp/9091/p2p/12D3KooWPublic",
+    "/ip4/93.186.192.85/tcp/24002/tls/sni/relay.example.com/ws/p2p/12D3KooWPublic",
+    "/ip4/93.186.192.85/tcp/24002/tls/ws/p2p/12D3KooWPublic",
+    "/ip4/93.186.192.85/udp/24004/quic-v1/webtransport/certhash/uEiWt/p2p/12D3KooWPublic",
+    "/ip4/93.186.192.85/udp/24003/webrtc-direct/p2p/12D3KooWPublic",
+    "/ip4/93.186.192.85/tcp/24001",
+    "/ip4/93.186.192.85/tcp/24001/p2p/12D3KooWRelay/p2p-circuit/p2p/12D3KooWPublic",
+    "/ip4/10.0.0.2/tcp/9091/p2p/12D3KooWPublic",
+    "/ip4/192.168.1.5/tcp/9091/p2p/12D3KooWPublic",
+    "/ip4/239.1.2.3/tcp/9091/p2p/12D3KooWPublic",
+    "/ip6/fd00::1/tcp/9091/p2p/12D3KooWPublic",
+    "/ip6/::1/tcp/9091/p2p/12D3KooWPublic",
+    "/ip4/93.186.192.85/tcp/http/p2p/12D3KooWPublic",
+  ]) {
+    assert.equal(isServerDialableMultiaddr(addr), false, addr);
+  }
+});
+
+test("selectServerDialableRelayBootstrapMultiaddrs prefers plain TCP and keeps to its limit", () => {
+  const addrs = [
+    "/dns4/relay.example.com/tcp/443/tls/ws/p2p/12D3KooWPublic",
+    "/ip4/93.186.192.85/udp/24003/webrtc-direct/certhash/uEiWebRtc/p2p/12D3KooWPublic",
+    "/ip4/93.186.192.85/udp/24004/quic-v1/p2p/12D3KooWPublic",
+    "/ip4/93.186.192.85/tcp/24002/ws/p2p/12D3KooWPublic",
+    "/ip4/93.186.192.85/tcp/24001/p2p/12D3KooWPublic",
+  ];
+  assert.deepEqual(selectServerDialableRelayBootstrapMultiaddrs(addrs), [
+    "/ip4/93.186.192.85/tcp/24001/p2p/12D3KooWPublic",
+  ]);
+  assert.deepEqual(selectServerDialableRelayBootstrapMultiaddrs(addrs, 3), [
+    "/ip4/93.186.192.85/tcp/24001/p2p/12D3KooWPublic",
+    "/ip4/93.186.192.85/tcp/24002/ws/p2p/12D3KooWPublic",
+    "/ip4/93.186.192.85/udp/24004/quic-v1/p2p/12D3KooWPublic",
+  ]);
+  assert.deepEqual(selectServerDialableRelayBootstrapMultiaddrs(addrs, 0), []);
+  assert.deepEqual(
+    selectServerDialableRelayBootstrapMultiaddrs([
+      "/dns4/relay.example.com/tcp/443/tls/ws/p2p/12D3KooWPublic",
+    ]),
+    [],
+  );
+});
+
+test("the relay proof covers the server address, and a browser reader never receives it", async () => {
+  const owner = privateKeyToAccount(
+    "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  );
+  const publisher = privateKeyToAccount(
+    "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  );
+  const signer = async (address, payload) =>
+    (address.toLowerCase() === owner.address.toLowerCase() ? owner : publisher).signMessage({
+      message: payload,
+    });
+  const now = Date.now();
+  const peerId = "12D3KooWServerAddr";
+  const multiaddrs = [`/ip4/93.186.192.85/tcp/24001/p2p/${peerId}`];
+  const browserMultiaddrs = [`/dns4/relay.example.com/tcp/443/tls/ws/p2p/${peerId}`];
+  const authorization = await signRelayBootstrapAuthorization({
+    ownerAddress: owner.address,
+    publisherAddress: publisher.address,
+    peerId,
+    issuedAt: now - 1_000,
+    signer,
+  });
+  const relayProof = await signRelayBootstrapProof({
+    publisherAddress: publisher.address,
+    peerId,
+    multiaddrs,
+    browserMultiaddrs,
+    updatedAt: now,
+    signer,
+  });
+  const published = buildRelayBootstrapPostContent({
+    sender: publisher.address,
+    peerId,
+    multiaddrs,
+    browserMultiaddrs,
+    ownerAddress: owner.address,
+    publisherAddress: publisher.address,
+    authorization,
+    relayProof,
+    now,
+  });
+  assert.deepEqual(published.content.multiaddrs, [...browserMultiaddrs, ...multiaddrs]);
+  assert.equal(
+    relayProof.payload.multiaddrsHash,
+    relayBootstrapMultiaddrsHash(published.content.multiaddrs),
+  );
+  assert.deepEqual(await verifyRelayBootstrapDualKeyContent(published.content), {
+    ok: true,
+    errors: [],
+  });
+
+  // The proof is over the whole list: a record with the server address taken
+  // out, or another put in its place, does not verify.
+  const withoutServer = { ...published.content, multiaddrs: browserMultiaddrs };
+  assert.equal((await verifyRelayBootstrapDualKeyContent(withoutServer)).ok, false);
+
+  const fetch = async () => ({
+    ok: true,
+    status: 200,
+    async json() {
+      return {
+        posts: [
+          {
+            hash: "hash-server",
+            item_hash: "item-server",
+            address: publisher.address,
+            type: "relay-bootstrap-v2",
+            ref: "simple-todo-bootstrap",
+            content: published.content,
+          },
+        ],
+      };
+    },
+  });
+  assert.deepEqual(
+    await discoverAlephBootstrapMultiaddrs({ fetch, requireDualKeyAttestation: true }),
+    browserMultiaddrs,
+  );
+  assert.deepEqual(
+    await discoverAlephBootstrapMultiaddrs({
+      fetch,
+      requireDualKeyAttestation: true,
+      allowInsecureWebSockets: true,
+    }),
+    browserMultiaddrs,
+  );
+  assert.deepEqual(
+    await discoverAlephBootstrapMultiaddrs({
+      fetch,
+      requireDualKeyAttestation: true,
+      browserDialableOnly: false,
+    }),
+    [...browserMultiaddrs, ...multiaddrs],
+  );
 });
 
 test("buildRelayBootstrapPostContent can carry dual-key authorization metadata", () => {
@@ -852,6 +1031,8 @@ test("compact relay proofs verify against signed multiaddr hashes", async () => 
     "/dns4/relay-proof.example.com/tcp/443/tls/ws/p2p/12D3KooWProof",
     "/dns6/relay-proof.example.com/tcp/443/tls/ws/p2p/12D3KooWProof",
   ];
+  // What the registration lists: the browser addresses, then the server one.
+  const published = [...addrs, "/ip4/203.0.113.10/tcp/9095/p2p/12D3KooWProof"];
   const authorization = await signRelayBootstrapAuthorization({
     ownerAddress: owner.address,
     publisherAddress: publisher.address,
@@ -878,7 +1059,7 @@ test("compact relay proofs verify against signed multiaddr hashes", async () => 
   assert.equal(proof.payload.browserMultiaddrs, undefined);
   assert.equal(
     proof.payload.multiaddrsHash,
-    relayBootstrapMultiaddrsHash(addrs),
+    relayBootstrapMultiaddrsHash(published),
   );
 
   const verified = await verifyRelayBootstrapProof(proof, {
@@ -889,7 +1070,7 @@ test("compact relay proofs verify against signed multiaddr hashes", async () => 
 
   const contentVerified = await verifyRelayBootstrapDualKeyContent({
     peerId: "12D3KooWProof",
-    multiaddrs: addrs,
+    multiaddrs: published,
     registrationId: "relay:proof",
     profile: "orbitdb-relay",
     version: "0.4.0",
