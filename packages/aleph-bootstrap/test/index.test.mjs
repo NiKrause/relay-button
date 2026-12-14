@@ -235,32 +235,54 @@ test("isServerDialableMultiaddr takes a public IP, a direct transport and a peer
   }
 });
 
-test("selectServerDialableRelayBootstrapMultiaddrs prefers plain TCP and keeps to its limit", () => {
-  const addrs = [
-    "/dns4/relay.example.com/tcp/443/tls/ws/p2p/12D3KooWPublic",
-    "/ip4/93.186.192.85/udp/24003/webrtc-direct/certhash/uEiWebRtc/p2p/12D3KooWPublic",
-    "/ip4/93.186.192.85/udp/24004/quic-v1/p2p/12D3KooWPublic",
-    "/ip4/93.186.192.85/tcp/24002/ws/p2p/12D3KooWPublic",
-    "/ip4/93.186.192.85/tcp/24001/p2p/12D3KooWPublic",
-  ];
-  assert.deepEqual(selectServerDialableRelayBootstrapMultiaddrs(addrs), [
-    "/ip4/93.186.192.85/tcp/24001/p2p/12D3KooWPublic",
-  ]);
-  assert.deepEqual(selectServerDialableRelayBootstrapMultiaddrs(addrs, 3), [
-    "/ip4/93.186.192.85/tcp/24001/p2p/12D3KooWPublic",
-    "/ip4/93.186.192.85/tcp/24002/ws/p2p/12D3KooWPublic",
-    "/ip4/93.186.192.85/udp/24004/quic-v1/p2p/12D3KooWPublic",
-  ]);
+test("selectServerDialableRelayBootstrapMultiaddrs lists TCP and QUIC by default, in a fixed order", () => {
+  const tcp = "/ip4/93.186.192.85/tcp/24001/p2p/12D3KooWPublic";
+  const quic = "/ip4/93.186.192.85/udp/24004/quic-v1/p2p/12D3KooWPublic";
+  const ws = "/ip4/93.186.192.85/tcp/24002/ws/p2p/12D3KooWPublic";
+  const webrtc = "/ip4/93.186.192.85/udp/24003/webrtc-direct/certhash/uEiWebRtc/p2p/12D3KooWPublic";
+  const proxy = "/dns4/relay.example.com/tcp/443/tls/ws/p2p/12D3KooWPublic";
+  const addrs = [proxy, webrtc, ws, quic, tcp];
+
+  assert.deepEqual(selectServerDialableRelayBootstrapMultiaddrs(addrs), [tcp, quic]);
+  assert.deepEqual(selectServerDialableRelayBootstrapMultiaddrs(addrs, 4), [tcp, quic, ws, webrtc]);
+  assert.deepEqual(selectServerDialableRelayBootstrapMultiaddrs(addrs, 1), [tcp]);
   assert.deepEqual(selectServerDialableRelayBootstrapMultiaddrs(addrs, 0), []);
-  assert.deepEqual(
-    selectServerDialableRelayBootstrapMultiaddrs([
-      "/dns4/relay.example.com/tcp/443/tls/ws/p2p/12D3KooWPublic",
-    ]),
-    [],
-  );
+  // Without QUIC: TCP and the next kind the relay has.
+  assert.deepEqual(selectServerDialableRelayBootstrapMultiaddrs([proxy, webrtc, ws, tcp]), [tcp, ws]);
+  assert.deepEqual(selectServerDialableRelayBootstrapMultiaddrs([proxy, webrtc, tcp]), [tcp, webrtc]);
+  assert.deepEqual(selectServerDialableRelayBootstrapMultiaddrs([proxy, tcp]), [tcp]);
+  assert.deepEqual(selectServerDialableRelayBootstrapMultiaddrs([proxy]), []);
+  // One address of each kind before a second of any kind.
+  const tcp2 = "/ip4/93.186.192.86/tcp/24001/p2p/12D3KooWPublic";
+  assert.deepEqual(selectServerDialableRelayBootstrapMultiaddrs([tcp, tcp2, quic]), [tcp, quic]);
+  assert.deepEqual(selectServerDialableRelayBootstrapMultiaddrs([tcp, tcp2, quic], 3), [tcp, quic, tcp2]);
+  assert.deepEqual(selectServerDialableRelayBootstrapMultiaddrs([tcp2, tcp]), [tcp2, tcp]);
 });
 
-test("the relay proof covers the server address, and a browser reader never receives it", async () => {
+test("a registration of a relay with TCP and QUIC lists both after its browser addresses", () => {
+  const peerId = "12D3KooWPublic";
+  const tcp = `/ip4/93.186.192.85/tcp/24001/p2p/${peerId}`;
+  const quic = `/ip4/93.186.192.85/udp/24004/quic-v1/p2p/${peerId}`;
+  const browser = [
+    `/dns4/relay.example.com/tcp/443/tls/ws/p2p/${peerId}`,
+    `/dns6/relay.example.com/tcp/443/tls/ws/p2p/${peerId}`,
+    `/ip4/93.186.192.85/tcp/24002/tls/sni/relay.example.com/ws/p2p/${peerId}`,
+  ];
+  const build = (extra = {}) =>
+    buildRelayBootstrapPostContent({
+      sender: "0xabc",
+      peerId,
+      multiaddrs: [quic, tcp, ...browser],
+      browserMultiaddrs: [...browser, `/ip4/93.186.192.85/tcp/24002/ws/p2p/${peerId}`],
+      now: 1234,
+      ...extra,
+    }).content.multiaddrs;
+  assert.deepEqual(build(), [...browser, tcp, quic]);
+  assert.deepEqual(build({ serverMultiaddrLimit: 1 }), [...browser, tcp]);
+  assert.deepEqual(build({ serverMultiaddrLimit: 0 }), browser);
+});
+
+test("the relay proof covers the server addresses, and a browser reader never receives them", async () => {
   const owner = privateKeyToAccount(
     "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
   );
@@ -273,7 +295,10 @@ test("the relay proof covers the server address, and a browser reader never rece
     });
   const now = Date.now();
   const peerId = "12D3KooWServerAddr";
-  const multiaddrs = [`/ip4/93.186.192.85/tcp/24001/p2p/${peerId}`];
+  const multiaddrs = [
+    `/ip4/93.186.192.85/tcp/24001/p2p/${peerId}`,
+    `/ip4/93.186.192.85/udp/24004/quic-v1/p2p/${peerId}`,
+  ];
   const browserMultiaddrs = [`/dns4/relay.example.com/tcp/443/tls/ws/p2p/${peerId}`];
   const authorization = await signRelayBootstrapAuthorization({
     ownerAddress: owner.address,

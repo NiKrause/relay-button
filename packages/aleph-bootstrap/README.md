@@ -22,7 +22,7 @@ It is designed for two complementary jobs:
 - `filterRelayBootstrapPostsByRegistration(posts, registrationId?)`
 - `filterPublicMultiaddrs(addrs, options?)`
 - `selectCompactRelayBootstrapMultiaddrs(addrs, limit?)` — the browser addresses a registration lists
-- `selectServerDialableRelayBootstrapMultiaddrs(addrs, limit?)`, `isServerDialableMultiaddr(addr)` — the address a registration lists for servers that dial by IP
+- `selectServerDialableRelayBootstrapMultiaddrs(addrs, limit?)`, `isServerDialableMultiaddr(addr)` — the addresses a registration lists for servers that dial by IP: by default two, plain TCP first (the one a deploy checks as required), then QUIC
 - `createRelayBootstrapPost(options)`
 - `signRelayBootstrapAuthorization(args)`
 - `signRelayBootstrapProof(args)`

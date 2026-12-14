@@ -11,7 +11,7 @@ export const DEFAULT_BOOTSTRAP_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 export const DEFAULT_BOOTSTRAP_PAGINATION = 50;
 export const DEFAULT_BOOTSTRAP_MAX_PAGES = 5;
 export const DEFAULT_BOOTSTRAP_COMPACT_MULTIADDR_LIMIT = 3;
-export const DEFAULT_BOOTSTRAP_SERVER_MULTIADDR_LIMIT = 1;
+export const DEFAULT_BOOTSTRAP_SERVER_MULTIADDR_LIMIT = 2;
 export const RELAY_BOOTSTRAP_SIGNATURE_SCHEME = "personal_sign";
 
 /**
@@ -198,7 +198,7 @@ export interface CreateRelayBootstrapPostOptions {
   authorization?: RelayBootstrapAuthorizationRecord;
   relayProof?: RelayBootstrapProofRecord;
   compactMultiaddrLimit?: number;
-  /** See {@link selectServerDialableRelayBootstrapMultiaddrs}. Default 1; 0 lists none. */
+  /** See {@link selectServerDialableRelayBootstrapMultiaddrs}. Default 2; 0 lists none. */
   serverMultiaddrLimit?: number;
   now?: number;
   hasher: (payload: string) => Promise<string> | string;
@@ -314,16 +314,18 @@ export function selectCompactRelayBootstrapMultiaddrs(
 }
 
 /**
- * What may follow the IP in an address a server dials for a registration, best
- * first: plain TCP is the port every deploy checks from outside.
+ * What may follow the IP in an address a server dials for a registration, and
+ * the rank of its kind, best first: plain TCP is the port every deploy checks
+ * from outside as required, QUIC is the one that does not share TCP's fate,
+ * then a plain WebSocket, then WebRTC direct with its certhash.
  */
-const SERVER_MULTIADDR_SHAPES = [
-  "tcp",
-  "tcp/ws",
-  "udp/quic-v1",
-  "udp/webrtc-direct/certhash",
-  "udp/webrtc-direct/certhash/certhash",
-];
+const SERVER_MULTIADDR_SHAPES = new Map<string, number>([
+  ["tcp", 0],
+  ["udp/quic-v1", 1],
+  ["tcp/ws", 2],
+  ["udp/webrtc-direct/certhash", 3],
+  ["udp/webrtc-direct/certhash/certhash", 3],
+]);
 const MULTIADDR_PROTOCOLS_WITHOUT_VALUE = new Set([
   "ws",
   "quic-v1",
@@ -362,7 +364,7 @@ function serverMultiaddrShape(addr: string): string | null {
   }
 
   const shape = names.join("/");
-  return SERVER_MULTIADDR_SHAPES.includes(shape) ? shape : null;
+  return SERVER_MULTIADDR_SHAPES.has(shape) ? shape : null;
 }
 
 /**
@@ -378,23 +380,30 @@ export function isServerDialableMultiaddr(addr: string): boolean {
 
 /**
  * Publish-side helper: the addresses of a relay that a server can dial by IP,
- * best first, at most `limit`. A registration lists them beside the browser
- * addresses of {@link selectCompactRelayBootstrapMultiaddrs}, never in place
- * of one. Browsers that read the registration filter them out again.
+ * at most `limit` (default 2: plain TCP and QUIC where the relay has both).
+ * One address of each kind is taken, best kind first, before a second of any
+ * kind. A registration lists them beside the browser addresses of
+ * {@link selectCompactRelayBootstrapMultiaddrs}, never in place of one.
+ * Browsers that read the registration filter them out again.
  */
 export function selectServerDialableRelayBootstrapMultiaddrs(
   addrs: readonly string[],
   limit = DEFAULT_BOOTSTRAP_SERVER_MULTIADDR_LIMIT,
 ): string[] {
-  return filterPublicMultiaddrs(addrs)
-    .map((addr, index) => ({ addr, index, shape: serverMultiaddrShape(addr) }))
-    .filter((entry) => entry.shape != null)
-    .map((entry) => ({
-      ...entry,
-      rank: SERVER_MULTIADDR_SHAPES.indexOf(entry.shape as string),
-    }))
-    .sort((left, right) =>
-      left.rank !== right.rank ? left.rank - right.rank : left.index - right.index,
+  const seenOfKind = new Map<number, number>();
+  const ranked: { addr: string; nth: number; kind: number; index: number }[] = [];
+  filterPublicMultiaddrs(addrs).forEach((addr, index) => {
+    const shape = serverMultiaddrShape(addr);
+    if (shape == null) return;
+    const kind = SERVER_MULTIADDR_SHAPES.get(shape) as number;
+    const nth = seenOfKind.get(kind) ?? 0;
+    seenOfKind.set(kind, nth + 1);
+    ranked.push({ addr, nth, kind, index });
+  });
+  return ranked
+    .sort(
+      (left, right) =>
+        left.nth - right.nth || left.kind - right.kind || left.index - right.index,
     )
     .slice(0, Math.max(0, Math.floor(limit)))
     .map((entry) => entry.addr);

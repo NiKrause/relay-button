@@ -49,8 +49,9 @@ COMPACT_MULTIADDR_LIMIT = int(os.environ.get("ALEPH_BOOTSTRAP_COMPACT_MULTIADDR_
 # A browser dials every address a registration lists, so the browser addresses
 # are kept to the best few per transport. A server reads the same registration
 # and dials by IP; it gets this many addresses of its own, beside the browser
-# ones and never in place of one. 0 announces none.
-SERVER_MULTIADDR_LIMIT = int(os.environ.get("ALEPH_BOOTSTRAP_SERVER_MULTIADDR_LIMIT", "1"))
+# ones and never in place of one: by default plain TCP and QUIC, which do not
+# depend on the same port or protocol. 0 announces none.
+SERVER_MULTIADDR_LIMIT = int(os.environ.get("ALEPH_BOOTSTRAP_SERVER_MULTIADDR_LIMIT", "2"))
 STALE_RECORD_MAX_AGE_SECONDS = int(
     os.environ.get("ALEPH_BOOTSTRAP_STALE_RECORD_MAX_AGE_SECONDS", str(6 * 60 * 60))
 )
@@ -204,15 +205,17 @@ def select_compact_multiaddrs(values: list[str]) -> list[str]:
     return result
 
 
-# What may follow the IP in an address a server dials for a registration, best
-# first: plain TCP is the port every deploy checks from outside.
-SERVER_MULTIADDR_SHAPES = (
-    ("tcp",),
-    ("tcp", "ws"),
-    ("udp", "quic-v1"),
-    ("udp", "webrtc-direct", "certhash"),
-    ("udp", "webrtc-direct", "certhash", "certhash"),
-)
+# What may follow the IP in an address a server dials for a registration, and
+# the rank of its kind, best first: plain TCP is the port every deploy checks
+# from outside as required, QUIC is the one that does not share TCP's fate,
+# then a plain WebSocket, then WebRTC direct with its certhash.
+SERVER_MULTIADDR_SHAPES = {
+    ("tcp",): 0,
+    ("udp", "quic-v1"): 1,
+    ("tcp", "ws"): 2,
+    ("udp", "webrtc-direct", "certhash"): 3,
+    ("udp", "webrtc-direct", "certhash", "certhash"): 3,
+}
 MULTIADDR_PROTOCOLS_WITHOUT_VALUE = ("ws", "quic-v1", "webrtc-direct")
 
 
@@ -256,14 +259,22 @@ def server_multiaddr_shape(addr: str) -> tuple[str, ...] | None:
 
 
 def select_server_multiaddrs(values: list[str]) -> list[str]:
-    """The addresses a server can dial by IP, best first, at most the limit."""
+    """The addresses a server can dial by IP, at most the limit.
+
+    One address of each kind, best kind first, before a second of any kind.
+    """
     limit = max(0, SERVER_MULTIADDR_LIMIT)
-    ranked: list[tuple[int, int, str]] = []
+    seen_of_kind: dict[int, int] = {}
+    ranked: list[tuple[int, int, int, str]] = []
     for position, addr in enumerate(filter_public_multiaddrs(values)):
         shape = server_multiaddr_shape(addr)
-        if shape is not None:
-            ranked.append((SERVER_MULTIADDR_SHAPES.index(shape), position, addr))
-    return [addr for _, _, addr in sorted(ranked)[:limit]]
+        if shape is None:
+            continue
+        kind = SERVER_MULTIADDR_SHAPES[shape]
+        nth = seen_of_kind.get(kind, 0)
+        seen_of_kind[kind] = nth + 1
+        ranked.append((nth, kind, position, addr))
+    return [addr for *_, addr in sorted(ranked)[:limit]]
 
 
 def select_published_multiaddrs(

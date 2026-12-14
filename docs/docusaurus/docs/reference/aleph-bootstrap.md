@@ -57,7 +57,7 @@ guest metadata and `/.well-known/ucan-store.json` instead.
 Registrations use the compact `relay-bootstrap-v2` shape. It stores one list
 in `multiaddrs` and omits the duplicate `browserMultiaddrs` array. The list
 holds the best public browser-dialable candidates, at most three per transport,
-followed by one address a server can dial by IP.
+followed by two addresses a server can dial by IP: plain TCP and QUIC.
 
 The registration payload stores:
 
@@ -75,23 +75,37 @@ Browser transports are preferred in this order:
 websocket addresses.
 
 A browser dials every address it is given, which is why the browser part of
-the list is kept short. The server address is for readers that are not
+the list is kept short. The server addresses are for readers that are not
 browsers, such as a relay that reads the registrations to find other relays.
-It is a public IP followed by plain TCP, a plain WebSocket, QUIC or WebRTC
-direct with its certhash, then the peer ID, with no host name and no TLS
-(`isServerDialableMultiaddr`). Plain TCP is preferred, because that is the port
-a deploy probes from outside. It is added after the browser addresses and never
-takes the place of one, and the relay proof signs the whole list.
+A server address is a public IP followed by plain TCP, QUIC, a plain WebSocket
+or WebRTC direct with its certhash, then the peer ID, with no host name and no
+TLS (`isServerDialableMultiaddr`).
 
-Browsers do not receive it: discovery with `browserDialableOnly` at its
+By default two are listed, and for a deployment of today these are:
+
+1. plain TCP, `/ip4/<ip>/tcp/<port>/p2p/<peer id>`. It comes first because it
+   is the address a deploy checks from outside as required: a deployment whose
+   TCP port does not answer does not pass.
+2. QUIC, `/ip4/<ip>/udp/<port>/quic-v1/p2p/<peer id>`. It is the second
+   because it runs over UDP on a port of its own, so it does not depend on
+   what the TCP address depends on.
+
+The order of kinds is fixed: plain TCP, QUIC, plain WebSocket, WebRTC direct.
+One address of each kind is taken before a second of any kind, so a relay
+without a QUIC address lists TCP and the next kind it has. The server addresses
+are added after the browser addresses and never take the place of one, and the
+relay proof signs the whole list.
+
+Browsers do not receive them: discovery with `browserDialableOnly` at its
 default returns browser addresses only. A reader that passes
 `browserDialableOnly: false` receives every address of the list.
 
 The `orbitdb-relay` guest publishes its list this way, and so do
 `createRelayBootstrapPost` and `signRelayBootstrapProof`. The guest setting
 `ALEPH_BOOTSTRAP_SERVER_MULTIADDR_LIMIT` and the helper option
-`serverMultiaddrLimit` set how many server addresses are listed (default 1,
-0 for none). The `uc-go-peer` guest publishes its three best browser addresses
+`serverMultiaddrLimit` set how many server addresses are listed (default 2;
+1 lists plain TCP only, 0 none). The guest script and the helpers pick the
+same addresses in the same order. The `uc-go-peer` guest publishes its three best browser addresses
 as before.
 
 ### Reading the channel: two scopes
