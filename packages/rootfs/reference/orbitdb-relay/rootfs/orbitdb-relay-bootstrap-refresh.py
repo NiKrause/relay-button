@@ -4,6 +4,7 @@ import hashlib
 import ipaddress
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -50,7 +51,9 @@ COMPACT_MULTIADDR_LIMIT = int(os.environ.get("ALEPH_BOOTSTRAP_COMPACT_MULTIADDR_
 # are kept to the best few per transport. A server reads the same registration
 # and dials by IP; it gets this many addresses of its own, beside the browser
 # ones and never in place of one: by default plain TCP and QUIC, which do not
-# depend on the same port or protocol. 0 announces none.
+# depend on the same port or protocol. 1 announces TCP only, 0 none. The
+# refresh unit sets no value; this is the process environment, not a line in
+# the relay's env file.
 SERVER_MULTIADDR_LIMIT = int(os.environ.get("ALEPH_BOOTSTRAP_SERVER_MULTIADDR_LIMIT", "2"))
 STALE_RECORD_MAX_AGE_SECONDS = int(
     os.environ.get("ALEPH_BOOTSTRAP_STALE_RECORD_MAX_AGE_SECONDS", str(6 * 60 * 60))
@@ -205,91 +208,186 @@ def select_compact_multiaddrs(values: list[str]) -> list[str]:
     return result
 
 
-# What may follow the IP in an address a server dials for a registration, and
-# the rank of its kind, best first: plain TCP is the port every deploy checks
-# from outside as required, QUIC is the one that does not share TCP's fate,
-# then a plain WebSocket, then WebRTC direct with its certhash.
-SERVER_MULTIADDR_SHAPES = {
-    ("tcp",): 0,
-    ("udp", "quic-v1"): 1,
-    ("tcp", "ws"): 2,
-    ("udp", "webrtc-direct", "certhash"): 3,
-    ("udp", "webrtc-direct", "certhash", "certhash"): 3,
-}
-MULTIADDR_PROTOCOLS_WITHOUT_VALUE = ("ws", "quic-v1", "webrtc-direct")
+# ---------------------------------------------------------------------------
+# Server addresses
+#
+# The rule below is written twice, here and in @le-space/aleph-bootstrap
+# (packages/aleph-bootstrap/src/index.ts), and both are run over one table of
+# addresses in the tests (packages/aleph-bootstrap/test/server-addresses.json).
+# Change them together.
+#
+# A server address is exactly
+#   /ip4/<ip>/tcp/<port>/p2p/<peer id>   or   /ip4/<ip>/udp/<port>/quic-v1/p2p/<peer id>
+# (or the same with /ip6/), where
+# - the IP is a literal in its usual spelling: four decimal numbers 0-255
+#   without leading zeros, or eight groups of one to four hex digits with at
+#   most one `::`; no zone, no embedded IPv4;
+# - the IP is public: not in one of the ranges listed below;
+# - the port is 1-65535 in ASCII digits without a leading zero;
+# - the peer ID is letters and digits.
+# Plain TCP and QUIC are the two kinds a browser cannot dial, so a server
+# address never reaches a browser reader, whatever options it reads with.
+# The ranges are written out, not taken from the `ipaddress` module, whose
+# answer differs between Python versions.
+# ---------------------------------------------------------------------------
+
+# IPv4 ranges that are not public: (first address, prefix length).
+NON_PUBLIC_IPV4_RANGES = (
+    ((0, 0, 0, 0), 8),  # this network
+    ((10, 0, 0, 0), 8),  # private
+    ((100, 64, 0, 0), 10),  # shared address space
+    ((127, 0, 0, 0), 8),  # loopback
+    ((169, 254, 0, 0), 16),  # link-local
+    ((172, 16, 0, 0), 12),  # private
+    ((192, 0, 0, 0), 24),  # protocol assignments
+    ((192, 0, 2, 0), 24),  # documentation
+    ((192, 88, 99, 0), 24),  # 6to4 relay anycast
+    ((192, 168, 0, 0), 16),  # private
+    ((198, 18, 0, 0), 15),  # benchmarking
+    ((198, 51, 100, 0), 24),  # documentation
+    ((203, 0, 113, 0), 24),  # documentation
+    ((224, 0, 0, 0), 3),  # multicast, reserved, broadcast
+)
+
+# IPv6: public is global unicast, 2000::/3, without these ranges inside it:
+# (first group, second group, prefix length).
+NON_PUBLIC_IPV6_RANGES = (
+    (0x2001, 0x0000, 23),  # protocol assignments, Teredo among them
+    (0x2001, 0x0DB8, 32),  # documentation
+    (0x2002, 0x0000, 16),  # 6to4
+    (0x3FFF, 0x0000, 20),  # documentation
+)
+
+# The kinds of server address, in the order a registration lists them.
+SERVER_MULTIADDR_KINDS = ("tcp", "quic-v1")
 
 
-def server_multiaddr_shape(addr: str) -> tuple[str, ...] | None:
-    """The transport of an address a server can dial by IP, or None.
-
-    Mirror of `isPublicDialAddress` in orbitdb-relay, which reads these
-    registrations to find other relays: a public IP, one of the transports in
-    SERVER_MULTIADDR_SHAPES, the peer ID, and nothing else. No host names and
-    no `/tls/`: those addresses are for browsers.
-    """
-    parts = split_multiaddr(addr)
-    if len(parts) < 6 or parts[0] not in ("ip4", "ip6") or parts[-2] != "p2p" or not parts[-1]:
+def parse_ipv4_literal(ip: str) -> list[int] | None:
+    parts = ip.split(".")
+    if len(parts) != 4:
         return None
-    try:
-        ip = ipaddress.ip_address(parts[1])
-    except ValueError:
-        return None
-    if not ip.is_global or ip.is_multicast or ip.version != (4 if parts[0] == "ip4" else 6):
-        return None
-    if ip.version == 6 and ip not in ipaddress.ip_network("2000::/3"):
-        return None
-
-    names: list[str] = []
-    index = 2
-    end = len(parts) - 2
-    while index < end:
-        name = parts[index]
-        names.append(name)
-        if name in MULTIADDR_PROTOCOLS_WITHOUT_VALUE:
-            index += 1
-            continue
-        if index + 1 >= end:
+    octets: list[int] = []
+    for part in parts:
+        if not re.fullmatch(r"0|[1-9][0-9]{0,2}", part):
             return None
-        if name in ("tcp", "udp") and not parts[index + 1].isdigit():
+        value = int(part)
+        if value > 255:
             return None
-        index += 2
+        octets.append(value)
+    return octets
 
-    shape = tuple(names)
-    return shape if shape in SERVER_MULTIADDR_SHAPES else None
+
+def parse_ipv6_literal(ip: str) -> list[int] | None:
+    halves = ip.split("::")
+    if len(halves) > 2:
+        return None
+
+    def groups_of(half: str) -> list[int] | None:
+        if half == "":
+            return []
+        groups: list[int] = []
+        for group in half.split(":"):
+            if not re.fullmatch(r"[0-9a-fA-F]{1,4}", group):
+                return None
+            groups.append(int(group, 16))
+        return groups
+
+    head = groups_of(halves[0])
+    tail = groups_of(halves[1]) if len(halves) == 2 else []
+    if head is None or tail is None:
+        return None
+    if len(halves) == 1:
+        return head if len(head) == 8 else None
+    missing = 8 - len(head) - len(tail)
+    if missing < 1:
+        return None
+    return head + [0] * missing + tail
+
+
+def is_public_ip_literal(family: str, ip: str) -> bool:
+    if family == "ip4":
+        octets = parse_ipv4_literal(ip)
+        if octets is None:
+            return False
+        value = (octets[0] << 24) + (octets[1] << 16) + (octets[2] << 8) + octets[3]
+        for (a, b, c, d), prefix in NON_PUBLIC_IPV4_RANGES:
+            start = (a << 24) + (b << 16) + (c << 8) + d
+            if start <= value < start + (1 << (32 - prefix)):
+                return False
+        return True
+    if family == "ip6":
+        groups = parse_ipv6_literal(ip)
+        if groups is None:
+            return False
+        if groups[0] < 0x2000 or groups[0] > 0x3FFF:
+            return False
+        value = (groups[0] << 16) + groups[1]
+        for first, second, prefix in NON_PUBLIC_IPV6_RANGES:
+            start = (first << 16) + second
+            if start <= value < start + (1 << (32 - prefix)):
+                return False
+        return True
+    return False
+
+
+def is_port_number(port: str) -> bool:
+    return bool(re.fullmatch(r"[1-9][0-9]{0,4}", port)) and int(port) <= 65535
+
+
+def server_multiaddr_kind(addr: str) -> int | None:
+    """0 for plain TCP, 1 for QUIC, None for anything else."""
+    parts = addr.split("/")
+    if parts[0] != "":
+        return None
+    if len(parts) == 7 and parts[3] == "tcp" and parts[5] == "p2p":
+        kind = 0
+    elif len(parts) == 8 and parts[3] == "udp" and parts[5] == "quic-v1" and parts[6] == "p2p":
+        kind = 1
+    else:
+        return None
+    if not is_public_ip_literal(parts[1], parts[2]):
+        return None
+    if not is_port_number(parts[4]):
+        return None
+    if not re.fullmatch(r"[A-Za-z0-9]+", parts[-1]):
+        return None
+    return kind
 
 
 def select_server_multiaddrs(values: list[str]) -> list[str]:
     """The addresses a server can dial by IP, at most the limit.
 
-    One address of each kind, best kind first, before a second of any kind.
+    One address of each kind, TCP before QUIC, before a second of either kind;
+    within a kind the order of `values` decides.
     """
     limit = max(0, SERVER_MULTIADDR_LIMIT)
-    seen_of_kind: dict[int, int] = {}
+    seen_of_kind = [0] * len(SERVER_MULTIADDR_KINDS)
     ranked: list[tuple[int, int, int, str]] = []
-    for position, addr in enumerate(filter_public_multiaddrs(values)):
-        shape = server_multiaddr_shape(addr)
-        if shape is None:
+    candidates = dedupe([value.strip() for value in values if isinstance(value, str)])
+    for position, addr in enumerate(candidates):
+        kind = server_multiaddr_kind(addr)
+        if kind is None:
             continue
-        kind = SERVER_MULTIADDR_SHAPES[shape]
-        nth = seen_of_kind.get(kind, 0)
-        seen_of_kind[kind] = nth + 1
-        ranked.append((nth, kind, position, addr))
+        ranked.append((seen_of_kind[kind], kind, position, addr))
+        seen_of_kind[kind] += 1
     return [addr for *_, addr in sorted(ranked)[:limit]]
 
 
 def select_published_multiaddrs(
-    multiaddrs: list[str], browser_multiaddrs: list[str]
+    probe_multiaddrs: list[str], browser_bootstrap_multiaddrs: list[str]
 ) -> tuple[list[str], list[str]]:
     """What a registration lists, and the browser part of it.
 
-    The browser addresses come first and are chosen as before. The server
-    addresses follow; one that a browser can dial too is listed once.
+    Takes the two lists as the describe script gives them. The browser
+    addresses come first and are chosen as before. The server addresses
+    follow; they are taken from the probe list.
     """
+    multiaddrs = filter_public_multiaddrs(probe_multiaddrs)
+    browser_multiaddrs = filter_public_multiaddrs(browser_bootstrap_multiaddrs, browser_only=True)
     browser_selected = select_compact_multiaddrs(browser_multiaddrs or multiaddrs)
     if not browser_selected:
         return [], []
-    server_selected = select_server_multiaddrs(multiaddrs + browser_multiaddrs)
-    return dedupe(browser_selected + server_selected), browser_selected
+    return browser_selected + select_server_multiaddrs(probe_multiaddrs), browser_selected
 
 
 def json_dumps(payload: object) -> str:
@@ -901,11 +999,6 @@ def attempt_publish(
     if not isinstance(peer_id, str) or not peer_id.strip():
         raise SystemExit("unable to discover relay peer ID from describe script")
 
-    multiaddrs = filter_public_multiaddrs(metadata.get("probe_multiaddrs") or [])
-    browser_multiaddrs = filter_public_multiaddrs(
-        metadata.get("browser_bootstrap_multiaddrs") or [], browser_only=True
-    )
-
     now_ms = int(time.time() * 1000)
     now_seconds = now_ms / 1000
     profile = env_values.get("ALEPH_BOOTSTRAP_PROFILE", DEFAULT_PROFILE).strip() or DEFAULT_PROFILE
@@ -914,7 +1007,8 @@ def attempt_publish(
     # filters content.multiaddrs itself, and a server reads the same field.
     # The relay proof below signs exactly this list.
     published_multiaddrs, browser_selected_multiaddrs = select_published_multiaddrs(
-        multiaddrs, browser_multiaddrs
+        metadata.get("probe_multiaddrs") or [],
+        metadata.get("browser_bootstrap_multiaddrs") or [],
     )
     # Intentionally left empty: consumers read content.multiaddrs (fallback),
     # and the relayProof signature is byte-order-sensitive — populating

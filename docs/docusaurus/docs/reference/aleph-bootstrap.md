@@ -77,11 +77,8 @@ websocket addresses.
 A browser dials every address it is given, which is why the browser part of
 the list is kept short. The server addresses are for readers that are not
 browsers, such as a relay that reads the registrations to find other relays.
-A server address is a public IP followed by plain TCP, QUIC, a plain WebSocket
-or WebRTC direct with its certhash, then the peer ID, with no host name and no
-TLS (`isServerDialableMultiaddr`).
 
-By default two are listed, and for a deployment of today these are:
+A server address is one of exactly two kinds, the two a browser cannot dial:
 
 1. plain TCP, `/ip4/<ip>/tcp/<port>/p2p/<peer id>`. It comes first because it
    is the address a deploy checks from outside as required: a deployment whose
@@ -90,23 +87,50 @@ By default two are listed, and for a deployment of today these are:
    because it runs over UDP on a port of its own, so it does not depend on
    what the TCP address depends on.
 
-The order of kinds is fixed: plain TCP, QUIC, plain WebSocket, WebRTC direct.
-One address of each kind is taken before a second of any kind, so a relay
-without a QUIC address lists TCP and the next kind it has. The server addresses
-are added after the browser addresses and never take the place of one, and the
-relay proof signs the whole list.
+By default two are listed, so a deployment of today lists both. A relay
+without a public QUIC address lists TCP only, and one with neither lists
+nothing more than its browser addresses. A plain WebSocket, WebRTC direct and
+WebTransport are browser kinds and are never added as server addresses,
+whatever the limit. One address of each kind is taken, TCP before QUIC, before
+a second of either kind. The server addresses are taken from `multiaddrs` (the
+guest's `probe_multiaddrs`), are added after the browser addresses and never
+take the place of one, and the relay proof signs the whole list.
 
-Browsers do not receive them: discovery with `browserDialableOnly` at its
-default returns browser addresses only. A reader that passes
+The address has to be exactly of that form (`isServerDialableMultiaddr`):
+
+- the IP is a literal, not a host name: four decimal numbers from 0 to 255
+  without leading zeros, or eight groups of hex digits with at most one `::`
+- the IP is public. For IPv4 that is every address outside `0.0.0.0/8`,
+  `10.0.0.0/8`, `100.64.0.0/10`, `127.0.0.0/8`, `169.254.0.0/16`,
+  `172.16.0.0/12`, `192.0.0.0/24`, `192.0.2.0/24`, `192.88.99.0/24`,
+  `192.168.0.0/16`, `198.18.0.0/15`, `198.51.100.0/24`, `203.0.113.0/24` and
+  `224.0.0.0/3`. For IPv6 it is `2000::/3` without `2001::/23`,
+  `2001:db8::/32`, `2002::/16` and `3fff::/20`
+- the port is a number from 1 to 65535
+- nothing stands between the transport and `/p2p/<peer id>`, and nothing
+  follows it
+
+The guest script and the package apply this one rule, and the tests run one
+table of addresses through both.
+
+Browsers get what they got before. Because a server address is never of a
+kind a browser dials, discovery with `browserDialableOnly` at its default
+returns the same addresses as for a registration without server addresses, and
+so does a reader that sets `allowInsecureWebSockets`. A reader that passes
 `browserDialableOnly: false` receives every address of the list.
 
 The `orbitdb-relay` guest publishes its list this way, and so do
-`createRelayBootstrapPost` and `signRelayBootstrapProof`. The guest setting
-`ALEPH_BOOTSTRAP_SERVER_MULTIADDR_LIMIT` and the helper option
-`serverMultiaddrLimit` set how many server addresses are listed (default 2;
-1 lists plain TCP only, 0 none). The guest script and the helpers pick the
-same addresses in the same order. The `uc-go-peer` guest publishes its three best browser addresses
-as before.
+`createRelayBootstrapPost` and `signRelayBootstrapProof`, which the deployer's
+own registration uses: for the same addresses it lists the same ones in the
+same order as the guest. The helper option `serverMultiaddrLimit` sets how
+many server addresses are listed (default 2; 1 lists plain TCP only, 0 none).
+The guest script reads the same number from the environment variable
+`ALEPH_BOOTSTRAP_SERVER_MULTIADDR_LIMIT` of its own process. The refresh unit
+does not set it and does not read `/etc/default/orbitdb-relay` into its
+environment, so a line in that file does not change it; changing it on a guest
+takes a systemd drop-in with `Environment=` for
+`orbitdb-relay-bootstrap-refresh.service`. The `uc-go-peer` guest publishes
+its three best browser addresses as before.
 
 ### Reading the channel: two scopes
 

@@ -15,7 +15,7 @@ test('publishRelayBootstrapRegistration signs and broadcasts filtered public boo
     hasher: async () => 'hash1234',
     peerId: '12D3KooWPublic',
     multiaddrs: [
-      '/ip4/203.0.113.10/tcp/9095/p2p/12D3KooWPublic',
+      '/ip4/93.186.192.85/tcp/9095/p2p/12D3KooWPublic',
       '/ip4/127.0.0.1/tcp/9095/p2p/12D3KooWLocal'
     ],
     browserMultiaddrs: [
@@ -42,7 +42,7 @@ test('publishRelayBootstrapRegistration signs and broadcasts filtered public boo
   // the browser address, then the one a server dials by IP
   assert.deepEqual(result.publishedMultiaddrs, [
     '/dns4/relay.example.com/tcp/443/tls/ws/p2p/12D3KooWPublic',
-    '/ip4/203.0.113.10/tcp/9095/p2p/12D3KooWPublic'
+    '/ip4/93.186.192.85/tcp/9095/p2p/12D3KooWPublic'
   ])
   assert.deepEqual(result.publishedBrowserMultiaddrs, [
     '/dns4/relay.example.com/tcp/443/tls/ws/p2p/12D3KooWPublic'
@@ -117,7 +117,7 @@ test('publishRelayBootstrapRegistration can forget older records for the same re
     peerId: '12D3KooWPublic',
     registrationId: 'relay:uc-go-peer:demo',
     forgetPrevious: true,
-    multiaddrs: ['/ip4/203.0.113.10/tcp/9095/p2p/12D3KooWPublic'],
+    multiaddrs: ['/ip4/93.186.192.85/tcp/9095/p2p/12D3KooWPublic'],
     browserMultiaddrs: ['/dns4/relay.example.com/tcp/443/tls/ws/p2p/12D3KooWPublic'],
     fetch: async (url, init) => {
       calls.push({ url, init })
@@ -194,7 +194,7 @@ test('publishRelayBootstrapRegistration can emit dual-key authorization and rela
     registrationId: 'relay:orbitdb-relay:demo',
     profile: 'orbitdb-relay',
     version: '0.4.0',
-    multiaddrs: ['/ip4/203.0.113.10/tcp/9095/p2p/12D3KooWPublic'],
+    multiaddrs: ['/ip4/93.186.192.85/tcp/9095/p2p/12D3KooWPublic'],
     browserMultiaddrs: ['/dns4/relay.example.com/tcp/443/tls/ws/p2p/12D3KooWPublic'],
     now: 1234,
     fetch: async (url, init) => {

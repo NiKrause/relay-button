@@ -1,0 +1,447 @@
+[
+  {
+    "addr": "/ip4/93.186.192.85/tcp/24001/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": "tcp",
+    "why": "plain TCP on a public IPv4"
+  },
+  {
+    "addr": "/ip4/93.186.192.85/udp/24004/quic-v1/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": "quic-v1",
+    "why": "QUIC on a public IPv4"
+  },
+  {
+    "addr": "/ip6/2a01:4f9:c010:1::1/tcp/9091/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": "tcp",
+    "why": "plain TCP on a public IPv6"
+  },
+  {
+    "addr": "/ip6/2A01:4F9:C010:1:0:0:0:1/udp/9094/quic-v1/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": "quic-v1",
+    "why": "IPv6 written in full, upper case"
+  },
+  {
+    "addr": "/ip6/3ffe::1/tcp/9091/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": "tcp",
+    "why": "inside 2000::/3, below 3fff::/20"
+  },
+  {
+    "addr": "/ip4/1.1.1.1/tcp/1/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": "tcp",
+    "why": "lowest port"
+  },
+  {
+    "addr": "/ip4/223.255.255.254/tcp/65535/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": "tcp",
+    "why": "highest port, last public /8"
+  },
+  {
+    "addr": "/ip4/192.0.1.1/tcp/4001/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": "tcp",
+    "why": "next to 192.0.0.0/24 and 192.0.2.0/24"
+  },
+  {
+    "addr": "/ip4/198.20.0.1/tcp/4001/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": "tcp",
+    "why": "next to 198.18.0.0/15"
+  },
+  {
+    "addr": "/ip4/100.128.0.1/tcp/4001/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": "tcp",
+    "why": "next to 100.64.0.0/10"
+  },
+  {
+    "addr": "/ip4/172.32.0.1/tcp/4001/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": "tcp",
+    "why": "next to 172.16.0.0/12"
+  },
+  {
+    "addr": "/ip6/2001:200::1/tcp/9091/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": "tcp",
+    "why": "next to 2001::/23"
+  },
+  {
+    "addr": "/ip6/2003::1/tcp/9091/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": "tcp",
+    "why": "next to 2002::/16"
+  },
+  {
+    "addr": "/ip4/93.186.192.85/tcp/24002/ws/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "a plain WebSocket is a browser kind"
+  },
+  {
+    "addr": "/ip4/93.186.192.85/udp/24003/webrtc-direct/certhash/uEiWebRtc/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "WebRTC direct is a browser kind"
+  },
+  {
+    "addr": "/ip4/93.186.192.85/udp/24004/quic-v1/webtransport/certhash/uEiWt/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "WebTransport is a browser kind"
+  },
+  {
+    "addr": "/ip4/93.186.192.85/tcp/24002/tls/ws/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "TLS WebSocket"
+  },
+  {
+    "addr": "/ip4/93.186.192.85/tcp/24002/tls/sni/relay.example.com/ws/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "TLS with SNI"
+  },
+  {
+    "addr": "/dns4/relay.example.com/tcp/443/tls/ws/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "host name"
+  },
+  {
+    "addr": "/dns4/relay.example.com/tcp/9091/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "host name with plain TCP"
+  },
+  {
+    "addr": "/dns6/relay.example.com/udp/9094/quic-v1/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "host name with QUIC"
+  },
+  {
+    "addr": "/dnsaddr/relay.example.com/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "dnsaddr"
+  },
+  {
+    "addr": "/ip4/93.186.192.85/tcp/24001",
+    "kind": null,
+    "why": "no peer ID"
+  },
+  {
+    "addr": "/ip4/93.186.192.85/tcp/24001/p2p/",
+    "kind": null,
+    "why": "empty peer ID"
+  },
+  {
+    "addr": "/ip4/93.186.192.85/tcp/24001/p2p",
+    "kind": null,
+    "why": "p2p without a value"
+  },
+  {
+    "addr": "/ip4/93.186.192.85/tcp/24001/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/p2p-circuit",
+    "kind": null,
+    "why": "something after the peer ID"
+  },
+  {
+    "addr": "/ip4/93.186.192.85/tcp/24001/p2p/12D3KooWRelay/p2p-circuit/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "circuit address"
+  },
+  {
+    "addr": "/ip4/93.186.192.85/tcp/24001/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/",
+    "kind": null,
+    "why": "trailing slash"
+  },
+  {
+    "addr": "ip4/93.186.192.85/tcp/24001/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "no leading slash"
+  },
+  {
+    "addr": "/ip4/93.186.192.85//tcp/24001/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "empty part"
+  },
+  {
+    "addr": "/ip4/93.186.192.85/udp/24004/quic/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "old QUIC draft"
+  },
+  {
+    "addr": "/ip4/93.186.192.85/udp/24004/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "UDP without a transport"
+  },
+  {
+    "addr": "/ip4/93.186.192.85/tcp/24001/quic-v1/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "QUIC over TCP"
+  },
+  {
+    "addr": "/ip4/93.186.192.85/tcp/24001/p2p/12D3-KooW",
+    "kind": null,
+    "why": "peer ID with another character"
+  },
+  {
+    "addr": "/ip6/93.186.192.85/tcp/24001/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "IPv4 literal under ip6"
+  },
+  {
+    "addr": "/ip4/2a01:4f9:c010:1::1/tcp/9091/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "IPv6 literal under ip4"
+  },
+  {
+    "addr": "/ip4/93.186.192.85/tcp/0/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "port 0"
+  },
+  {
+    "addr": "/ip4/93.186.192.85/tcp/65536/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "port above 65535"
+  },
+  {
+    "addr": "/ip4/93.186.192.85/tcp/04001/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "port with a leading zero"
+  },
+  {
+    "addr": "/ip4/93.186.192.85/tcp/http/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "port that is no number"
+  },
+  {
+    "addr": "/ip4/93.186.192.85/tcp/\u0664\u0660\u0660\u0661/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "port in non-ASCII digits"
+  },
+  {
+    "addr": "/ip4/93.186.192.85/tcp/4001 /p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "port with a space"
+  },
+  {
+    "addr": "/ip4/093.186.192.85/tcp/24001/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "octet with a leading zero"
+  },
+  {
+    "addr": "/ip4/93.186.192/tcp/24001/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "three octets"
+  },
+  {
+    "addr": "/ip4/93.186.192.256/tcp/24001/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "octet above 255"
+  },
+  {
+    "addr": "/ip4/93.186.192.85.1/tcp/24001/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "five octets"
+  },
+  {
+    "addr": "/ip4/\u0669\u0663.186.192.85/tcp/24001/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "octet in non-ASCII digits"
+  },
+  {
+    "addr": "/ip4/0.1.2.3/tcp/9091/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "0.0.0.0/8"
+  },
+  {
+    "addr": "/ip4/10.0.0.2/tcp/9091/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "10.0.0.0/8"
+  },
+  {
+    "addr": "/ip4/100.64.0.2/tcp/9091/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "100.64.0.0/10"
+  },
+  {
+    "addr": "/ip4/100.127.255.254/tcp/9091/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "100.64.0.0/10, last"
+  },
+  {
+    "addr": "/ip4/127.0.0.1/tcp/9091/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "127.0.0.0/8"
+  },
+  {
+    "addr": "/ip4/169.254.1.1/tcp/9091/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "169.254.0.0/16"
+  },
+  {
+    "addr": "/ip4/172.16.0.1/tcp/9091/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "172.16.0.0/12"
+  },
+  {
+    "addr": "/ip4/172.31.255.254/tcp/9091/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "172.16.0.0/12, last"
+  },
+  {
+    "addr": "/ip4/192.0.0.8/tcp/9091/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "192.0.0.0/24"
+  },
+  {
+    "addr": "/ip4/192.0.2.10/tcp/9091/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "192.0.2.0/24"
+  },
+  {
+    "addr": "/ip4/192.88.99.1/tcp/9091/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "192.88.99.0/24"
+  },
+  {
+    "addr": "/ip4/192.168.1.5/tcp/9091/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "192.168.0.0/16"
+  },
+  {
+    "addr": "/ip4/198.18.0.1/tcp/9091/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "198.18.0.0/15"
+  },
+  {
+    "addr": "/ip4/198.19.255.254/tcp/9091/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "198.18.0.0/15, last"
+  },
+  {
+    "addr": "/ip4/198.51.100.7/tcp/9091/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "198.51.100.0/24"
+  },
+  {
+    "addr": "/ip4/203.0.113.10/tcp/9091/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "203.0.113.0/24"
+  },
+  {
+    "addr": "/ip4/224.0.0.1/tcp/9091/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "224.0.0.0/3, multicast"
+  },
+  {
+    "addr": "/ip4/239.1.2.3/tcp/9091/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "224.0.0.0/3, multicast"
+  },
+  {
+    "addr": "/ip4/240.0.0.1/tcp/9091/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "224.0.0.0/3, reserved"
+  },
+  {
+    "addr": "/ip4/255.255.255.255/tcp/9091/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "224.0.0.0/3, broadcast"
+  },
+  {
+    "addr": "/ip6/::1/tcp/9091/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "loopback"
+  },
+  {
+    "addr": "/ip6/::/tcp/9091/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "unspecified"
+  },
+  {
+    "addr": "/ip6/fd00::1/tcp/9091/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "unique local"
+  },
+  {
+    "addr": "/ip6/fe80::1/tcp/9091/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "link-local"
+  },
+  {
+    "addr": "/ip6/ff02::1/tcp/9091/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "multicast"
+  },
+  {
+    "addr": "/ip6/64:ff9b::5db8:c055/tcp/9091/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "NAT64, outside 2000::/3"
+  },
+  {
+    "addr": "/ip6/1fff::1/tcp/9091/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "below 2000::/3"
+  },
+  {
+    "addr": "/ip6/4000::1/tcp/9091/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "above 2000::/3"
+  },
+  {
+    "addr": "/ip6/2001::1/tcp/9091/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "2001::/23, Teredo"
+  },
+  {
+    "addr": "/ip6/2001:1ff::1/tcp/9091/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "2001::/23, last"
+  },
+  {
+    "addr": "/ip6/2001:db8::10/tcp/9091/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "2001:db8::/32"
+  },
+  {
+    "addr": "/ip6/2002:5db8:c055::1/tcp/9091/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "2002::/16"
+  },
+  {
+    "addr": "/ip6/3fff::1/tcp/9091/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "3fff::/20"
+  },
+  {
+    "addr": "/ip6/3fff:fff::1/tcp/9091/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "3fff::/20, last"
+  },
+  {
+    "addr": "/ip6/2a01:zz::1/tcp/9091/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "group that is no hex"
+  },
+  {
+    "addr": "/ip6/2a01:4f9::c010::1/tcp/9091/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "two ::"
+  },
+  {
+    "addr": "/ip6/2a01:4f9:c010:1:0:0:0:0:1/tcp/9091/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "nine groups"
+  },
+  {
+    "addr": "/ip6/2a01:4f9:c010:1:0:0:1/tcp/9091/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "seven groups without ::"
+  },
+  {
+    "addr": "/ip6/2a01:4f9:c010:1::5.6.7.8/tcp/9091/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "embedded IPv4"
+  },
+  {
+    "addr": "/ip6/2a01:4f9:c010:1::1%eth0/tcp/9091/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "zone"
+  },
+  {
+    "addr": "/ip6/2a01:4f9c0:1::1/tcp/9091/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "group of five digits"
+  },
+  {
+    "addr": "/ip6/2a01:4f9:c010:1:2:3:4::5/tcp/9091/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "no group left for ::"
+  }
+]

@@ -313,92 +313,176 @@ export function selectCompactRelayBootstrapMultiaddrs(
   return result;
 }
 
-/**
- * What may follow the IP in an address a server dials for a registration, and
- * the rank of its kind, best first: plain TCP is the port every deploy checks
- * from outside as required, QUIC is the one that does not share TCP's fate,
- * then a plain WebSocket, then WebRTC direct with its certhash.
- */
-const SERVER_MULTIADDR_SHAPES = new Map<string, number>([
-  ["tcp", 0],
-  ["udp/quic-v1", 1],
-  ["tcp/ws", 2],
-  ["udp/webrtc-direct/certhash", 3],
-  ["udp/webrtc-direct/certhash/certhash", 3],
-]);
-const MULTIADDR_PROTOCOLS_WITHOUT_VALUE = new Set([
-  "ws",
-  "quic-v1",
-  "webrtc-direct",
-]);
+// ---------------------------------------------------------------------------
+// Server addresses
+//
+// The rule below is written twice, here and in the orbitdb-relay guest's
+// orbitdb-relay-bootstrap-refresh.py, and both are run over one table of
+// addresses in the tests (test/server-addresses.json). Change them together.
+//
+// A server address is exactly
+//   /ip4/<ip>/tcp/<port>/p2p/<peer id>   or   /ip4/<ip>/udp/<port>/quic-v1/p2p/<peer id>
+// (or the same with /ip6/), where
+// - the IP is a literal in its usual spelling: four decimal numbers 0-255
+//   without leading zeros, or eight groups of one to four hex digits with at
+//   most one `::`; no zone, no embedded IPv4;
+// - the IP is public: not in one of the ranges listed below;
+// - the port is 1-65535 in ASCII digits without a leading zero;
+// - the peer ID is letters and digits.
+// Plain TCP and QUIC are the two kinds a browser cannot dial, so a server
+// address never reaches a browser reader, whatever options it reads with.
+// ---------------------------------------------------------------------------
 
-function serverMultiaddrShape(addr: string): string | null {
-  const parts = splitMultiaddr(addr.trim());
-  const family = parts[0];
-  const ip = parts[1] ?? "";
-  if (parts.length < 6 || (family !== "ip4" && family !== "ip6")) return null;
-  if (parts[parts.length - 2] !== "p2p" || !parts[parts.length - 1]) return null;
+/** IPv4 ranges that are not public, as [first octets..., prefix length]. */
+const NON_PUBLIC_IPV4_RANGES: ReadonlyArray<readonly [number, number, number, number, number]> = [
+  [0, 0, 0, 0, 8], // this network
+  [10, 0, 0, 0, 8], // private
+  [100, 64, 0, 0, 10], // shared address space
+  [127, 0, 0, 0, 8], // loopback
+  [169, 254, 0, 0, 16], // link-local
+  [172, 16, 0, 0, 12], // private
+  [192, 0, 0, 0, 24], // protocol assignments
+  [192, 0, 2, 0, 24], // documentation
+  [192, 88, 99, 0, 24], // 6to4 relay anycast
+  [192, 168, 0, 0, 16], // private
+  [198, 18, 0, 0, 15], // benchmarking
+  [198, 51, 100, 0, 24], // documentation
+  [203, 0, 113, 0, 24], // documentation
+  [224, 0, 0, 0, 3], // multicast, reserved, broadcast
+];
+
+/**
+ * IPv6: public is global unicast, 2000::/3, without these ranges inside it,
+ * as [first group, second group, prefix length].
+ */
+const NON_PUBLIC_IPV6_RANGES: ReadonlyArray<readonly [number, number, number]> = [
+  [0x2001, 0x0000, 23], // protocol assignments, Teredo among them
+  [0x2001, 0x0db8, 32], // documentation
+  [0x2002, 0x0000, 16], // 6to4
+  [0x3fff, 0x0000, 20], // documentation
+];
+
+function parseIpv4Literal(ip: string): number[] | null {
+  const parts = ip.split(".");
+  if (parts.length !== 4) return null;
+  const octets: number[] = [];
+  for (const part of parts) {
+    if (!/^(0|[1-9][0-9]{0,2})$/.test(part)) return null;
+    const value = Number(part);
+    if (value > 255) return null;
+    octets.push(value);
+  }
+  return octets;
+}
+
+function parseIpv6Literal(ip: string): number[] | null {
+  const halves = ip.split("::");
+  if (halves.length > 2) return null;
+  const groupsOf = (half: string): number[] | null => {
+    if (half === "") return [];
+    const groups: number[] = [];
+    for (const group of half.split(":")) {
+      if (!/^[0-9a-fA-F]{1,4}$/.test(group)) return null;
+      groups.push(parseInt(group, 16));
+    }
+    return groups;
+  };
+  const head = groupsOf(halves[0]);
+  const tail = halves.length === 2 ? groupsOf(halves[1]) : [];
+  if (!head || !tail) return null;
+  if (halves.length === 1) return head.length === 8 ? head : null;
+  const missing = 8 - head.length - tail.length;
+  if (missing < 1) return null;
+  return [...head, ...new Array<number>(missing).fill(0), ...tail];
+}
+
+function isPublicIpLiteral(family: string, ip: string): boolean {
   if (family === "ip4") {
-    const octets = ip.split(".");
-    if (octets.length !== 4 || octets.some((octet) => !/^\d{1,3}$/.test(octet))) return null;
-    if (Number(octets[0]) >= 224 || octets.some((octet) => Number(octet) > 255)) return null;
-  } else if (!/^[23][0-9a-f]{3}:/i.test(ip)) {
-    // global unicast (2000::/3) only
+    const octets = parseIpv4Literal(ip);
+    if (!octets) return false;
+    const value =
+      octets[0] * 2 ** 24 + octets[1] * 2 ** 16 + octets[2] * 2 ** 8 + octets[3];
+    return !NON_PUBLIC_IPV4_RANGES.some(([a, b, c, d, prefix]) => {
+      const size = 2 ** (32 - prefix);
+      const start = a * 2 ** 24 + b * 2 ** 16 + c * 2 ** 8 + d;
+      return value >= start && value < start + size;
+    });
+  }
+  if (family === "ip6") {
+    const groups = parseIpv6Literal(ip);
+    if (!groups) return false;
+    if (groups[0] < 0x2000 || groups[0] > 0x3fff) return false;
+    const value = groups[0] * 2 ** 16 + groups[1];
+    return !NON_PUBLIC_IPV6_RANGES.some(([first, second, prefix]) => {
+      const size = 2 ** (32 - prefix);
+      const start = first * 2 ** 16 + second;
+      return value >= start && value < start + size;
+    });
+  }
+  return false;
+}
+
+function isPortNumber(port: string): boolean {
+  return /^[1-9][0-9]{0,4}$/.test(port) && Number(port) <= 65535;
+}
+
+/** The kinds of server address, in the order a registration lists them. */
+const SERVER_MULTIADDR_KINDS = ["tcp", "quic-v1"] as const;
+
+/** 0 for plain TCP, 1 for QUIC, `null` for anything else. */
+function serverMultiaddrKind(addr: string): number | null {
+  const parts = addr.split("/");
+  if (parts[0] !== "") return null;
+  let kind: number;
+  if (parts.length === 7 && parts[3] === "tcp" && parts[5] === "p2p") {
+    kind = 0;
+  } else if (
+    parts.length === 8 &&
+    parts[3] === "udp" &&
+    parts[5] === "quic-v1" &&
+    parts[6] === "p2p"
+  ) {
+    kind = 1;
+  } else {
     return null;
   }
-  if (!isPublicMultiaddr(addr)) return null;
-
-  const names: string[] = [];
-  const end = parts.length - 2;
-  for (let index = 2; index < end; ) {
-    const name = parts[index];
-    names.push(name);
-    if (MULTIADDR_PROTOCOLS_WITHOUT_VALUE.has(name)) {
-      index += 1;
-      continue;
-    }
-    const value = parts[index + 1];
-    if (index + 1 >= end) return null;
-    if ((name === "tcp" || name === "udp") && !/^\d+$/.test(value)) return null;
-    index += 2;
-  }
-
-  const shape = names.join("/");
-  return SERVER_MULTIADDR_SHAPES.has(shape) ? shape : null;
+  if (!isPublicIpLiteral(parts[1], parts[2])) return null;
+  if (!isPortNumber(parts[4])) return null;
+  if (!/^[A-Za-z0-9]+$/.test(parts[parts.length - 1])) return null;
+  return kind;
 }
 
 /**
- * Whether a server can dial this address by IP: a public IP, then plain TCP,
- * a plain WebSocket, QUIC or WebRTC direct with its certhash, then the peer
- * ID, and nothing else. No host names and no `/tls/`: those addresses are for
- * browsers. orbitdb-relay applies this rule (`isPublicDialAddress`) to the
+ * Whether this is an address a registration lists for servers: a public IP,
+ * then plain TCP or QUIC, then the peer ID, and nothing else. No host names,
+ * no TLS, and none of the transports a browser dials (WebSocket, WebRTC
+ * direct, WebTransport). orbitdb-relay dials such addresses for the
  * registrations it reads to find other relays.
  */
 export function isServerDialableMultiaddr(addr: string): boolean {
-  return serverMultiaddrShape(addr) != null;
+  return serverMultiaddrKind(addr) != null;
 }
 
 /**
  * Publish-side helper: the addresses of a relay that a server can dial by IP,
- * at most `limit` (default 2: plain TCP and QUIC where the relay has both).
- * One address of each kind is taken, best kind first, before a second of any
- * kind. A registration lists them beside the browser addresses of
- * {@link selectCompactRelayBootstrapMultiaddrs}, never in place of one.
- * Browsers that read the registration filter them out again.
+ * at most `limit` (default 2: plain TCP and QUIC where the relay has both; a
+ * relay without a QUIC address lists TCP only). One address of each kind is
+ * taken, TCP before QUIC, before a second of either kind; within a kind the
+ * order of `addrs` decides. A registration lists them beside the browser
+ * addresses of {@link selectCompactRelayBootstrapMultiaddrs}, never in place
+ * of one, and no browser reader receives them.
  */
 export function selectServerDialableRelayBootstrapMultiaddrs(
   addrs: readonly string[],
   limit = DEFAULT_BOOTSTRAP_SERVER_MULTIADDR_LIMIT,
 ): string[] {
-  const seenOfKind = new Map<number, number>();
+  const seenOfKind = new Array<number>(SERVER_MULTIADDR_KINDS.length).fill(0);
   const ranked: { addr: string; nth: number; kind: number; index: number }[] = [];
-  filterPublicMultiaddrs(addrs).forEach((addr, index) => {
-    const shape = serverMultiaddrShape(addr);
-    if (shape == null) return;
-    const kind = SERVER_MULTIADDR_SHAPES.get(shape) as number;
-    const nth = seenOfKind.get(kind) ?? 0;
-    seenOfKind.set(kind, nth + 1);
-    ranked.push({ addr, nth, kind, index });
+  dedupeMultiaddrs(addrs).forEach((addr, index) => {
+    const kind = serverMultiaddrKind(addr);
+    if (kind == null) return;
+    ranked.push({ addr, nth: seenOfKind[kind], kind, index });
+    seenOfKind[kind] += 1;
   });
   return ranked
     .sort(
@@ -411,8 +495,9 @@ export function selectServerDialableRelayBootstrapMultiaddrs(
 
 /**
  * What a registration lists: the compact browser addresses, then the server
- * addresses. The post content and the relay proof both take their list from
- * here, so the proof always covers what is published.
+ * addresses, which are taken from `multiaddrs`. The post content and the relay
+ * proof both take their list from here, so the proof always covers what is
+ * published.
  */
 function selectPublishedRelayBootstrapMultiaddrs(args: {
   multiaddrs: readonly string[];
@@ -432,13 +517,13 @@ function selectPublishedRelayBootstrapMultiaddrs(args: {
     args.compactMultiaddrLimit,
   );
   if (browserSelected.length === 0) return [];
-  return dedupeMultiaddrs([
+  return [
     ...browserSelected,
     ...selectServerDialableRelayBootstrapMultiaddrs(
-      [...fullMultiaddrs, ...fullBrowserMultiaddrs],
+      args.multiaddrs,
       args.serverMultiaddrLimit,
     ),
-  ]);
+  ];
 }
 
 async function recoverAddressForSignature(
