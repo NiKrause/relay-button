@@ -16,7 +16,7 @@
 		"bundle": "node ./scripts/bundle.mjs dist/attest-relay.cjs"
 	},
 	"dependencies": {
-		"ws": "^8.21.2"
+		"ws": "^8.23.0"
 	},
 	"devDependencies": {
 		"esbuild": "^0.28.2"
