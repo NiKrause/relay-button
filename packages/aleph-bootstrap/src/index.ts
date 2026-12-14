@@ -131,9 +131,12 @@ export interface DiscoverAlephBootstrapOptions {
    *
    * Naming owners requires the attestation and its verification, whatever
    * `requireDualKeyAttestation` and `verifyDualKeyAttestation` say. Addresses
-   * are compared without regard to letter case. Leave the option out to
-   * accept every owner; an empty list accepts none. An entry that is not an
-   * EVM address throws.
+   * are compared without regard to letter case.
+   *
+   * An entry that is not an EVM address (`0x` and 40 hex digits) is skipped,
+   * and nothing throws. An empty list, or a list with no valid address,
+   * counts as not set: it restricts nothing, and every owner is accepted as
+   * without the option. {@link alephBootstrapDiscovery} says so in its log.
    */
   trustedOwnerAddresses?: string | readonly string[];
   /**
@@ -950,24 +953,32 @@ export async function signRelayBootstrapProof(args: {
 }
 
 /**
- * The trusted owners as a set of lower-case addresses, or `null` when the
- * caller named none. An empty set is a list that trusts nobody.
+ * The trusted owners a caller named, read leniently: entries that are not EVM
+ * addresses are skipped and counted. `owners` is `null` when the option is
+ * not set, and also when no valid address is left, so an empty list restricts
+ * nothing.
  */
-function normalizeTrustedOwnerAddresses(
-  value: string | readonly string[] | null | undefined,
-): Set<string> | null {
-  if (value == null) return null;
+function readTrustedOwnerAddresses(
+  value: unknown,
+): { owners: Set<string> | null; given: number; skipped: number } {
+  if (value == null) return { owners: null, given: 0, skipped: 0 };
+  const entries: unknown[] = Array.isArray(value) ? value : [value];
   const owners = new Set<string>();
-  for (const entry of typeof value === "string" ? [value] : value) {
+  let skipped = 0;
+  for (const entry of entries) {
     const address = typeof entry === "string" ? normalizeAddress(entry) : "";
-    if (!/^0x[0-9a-f]{40}$/.test(address)) {
-      throw new TypeError(
-        `trustedOwnerAddresses: not an EVM address: ${JSON.stringify(entry)}`,
-      );
-    }
-    owners.add(address);
+    if (/^0x[0-9a-f]{40}$/.test(address)) owners.add(address);
+    else skipped += 1;
   }
-  return owners;
+  return {
+    owners: owners.size > 0 ? owners : null,
+    given: entries.length,
+    skipped,
+  };
+}
+
+function normalizeTrustedOwnerAddresses(value: unknown): Set<string> | null {
+  return readTrustedOwnerAddresses(value).owners;
 }
 
 /**
@@ -1793,9 +1804,6 @@ export function createAlephRelayCache(options: AlephRelayCacheOptions = {}): Ale
     verifyDualKeyAttestation: options.verifyDualKeyAttestation ?? true,
     trustedOwnerAddresses: options.trustedOwnerAddresses,
   };
-  // A list that cannot be read is reported when the cache is made, not on load.
-  normalizeTrustedOwnerAddresses(trust.trustedOwnerAddresses);
-
   async function read(): Promise<StoredRelayCache | null> {
     try {
       const raw = await storage.getItem(key);
@@ -2032,6 +2040,7 @@ class AlephBootstrapDiscovery extends EventTarget {
   readonly [Symbol.toStringTag] = "@le-space/aleph-bootstrap-discovery";
 
   private started = false;
+  private trustedOwnersReported = false;
   private silenceTimer: ReturnType<typeof setTimeout> | undefined;
   private readonly components: AlephBootstrapDiscoveryComponents;
   private readonly init: AlephBootstrapDiscoveryInit;
@@ -2065,7 +2074,32 @@ class AlephBootstrapDiscovery extends EventTarget {
     this.silenceTimer = undefined;
   }
 
+  /**
+   * A `trustedOwnerAddresses` that names fewer owners than it has entries, or
+   * none, is easy to overlook: nothing throws. Said once, in the log.
+   */
+  private reportTrustedOwners(): void {
+    if (this.trustedOwnersReported) return;
+    this.trustedOwnersReported = true;
+    const { owners, given, skipped } = readTrustedOwnerAddresses(
+      this.init.trustedOwnerAddresses,
+    );
+    if (skipped > 0) {
+      this.log(
+        "trustedOwnerAddresses: %d of %d entries are not EVM addresses and were skipped",
+        skipped,
+        given,
+      );
+    }
+    if (this.init.trustedOwnerAddresses != null && owners == null) {
+      this.log(
+        "trustedOwnerAddresses names no valid address; relays of every owner are accepted",
+      );
+    }
+  }
+
   private async discover(): Promise<void> {
+    this.reportTrustedOwners();
     const options = { ...this.init, cache: this.cache };
     const { addrs, refreshed } = await discoverAlephBootstrapMultiaddrsCached(options);
     this.log("%d remembered relay addresses", addrs.length);

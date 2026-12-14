@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { privateKeyToAccount } from "viem/accounts";
 
 import {
+  alephBootstrapDiscovery,
   createAlephRelayCache,
   discoverAlephBootstrapMultiaddrs,
   discoverAlephBootstrapMultiaddrsCached,
@@ -243,13 +244,35 @@ test("with a trusted owner named, its older record is taken over newer records o
   assert.deepEqual(await discover(contents, { trustedOwnerAddresses: [owner.address] }), [addrOf("trusted.example.com")]);
 });
 
-test("an empty list of trusted owners accepts none, and an entry that is no address is refused", async () => {
+test("an empty list of trusted owners, or one with no valid address, restricts nothing", async () => {
   const now = Date.now();
-  const contents = [await attested({ host: "trusted.example.com", updatedAt: now - 1_000 })];
-  assert.deepEqual(await discover(contents, { trustedOwnerAddresses: [] }), []);
-  await assert.rejects(discover(contents, { trustedOwnerAddresses: ["0x1234"] }), /not an EVM address/);
-  await assert.rejects(discover(contents, { trustedOwnerAddresses: "" }), /not an EVM address/);
-  assert.throws(() => createAlephRelayCache({ storage: memoryRelayCacheStorage(), trustedOwnerAddresses: ["owner"] }), /not an EVM address/);
+  const contents = [
+    await attested({ host: "other.example.com", updatedAt: now - 1_000, signedBy: otherOwner, publishedBy: otherPublisher }),
+    walletSigned({ host: "plain.example.com", updatedAt: now - 2_000, registrationId: "relay:orbitdb-relay:orbitdb-relay:instance-3" }),
+  ];
+  const unset = await discover(contents);
+  assert.deepEqual(unset, [addrOf("other.example.com"), addrOf("plain.example.com")]);
+  for (const trustedOwnerAddresses of [[], "", ["0x1234"], ["", "owner", 7, null], "0xnot-an-address"]) {
+    assert.deepEqual(await discover(contents, { trustedOwnerAddresses }), unset, JSON.stringify(trustedOwnerAddresses));
+  }
+  // requireDualKeyAttestation keeps its own meaning beside such a list.
+  assert.deepEqual(await discover(contents, { trustedOwnerAddresses: [], requireDualKeyAttestation: true }), [
+    addrOf("other.example.com"),
+  ]);
+  const [post] = await fetchAlephBootstrapPosts({ fetch: registryFetch(contents).fetch });
+  assert.equal((await verifyRelayBootstrapDualKeyContent(post.content, { trustedOwnerAddresses: [] })).ok, true);
+  assert.equal((await verifyRelayBootstrapDualKeyContent(post.content, { trustedOwnerAddresses: ["0x1234"] })).ok, true);
+});
+
+test("an entry that is not an address is skipped, and the valid ones still count", async () => {
+  const now = Date.now();
+  const contents = [
+    await attested({ host: "other.example.com", updatedAt: now - 1_000, signedBy: otherOwner, publishedBy: otherPublisher }),
+    await attested({ host: "trusted.example.com", updatedAt: now - 60_000 }),
+  ];
+  assert.deepEqual(await discover(contents, { trustedOwnerAddresses: ["0x1234", "", owner.address.toLowerCase()] }), [
+    addrOf("trusted.example.com"),
+  ]);
 });
 
 test("verifyRelayBootstrapDualKeyContent checks the trusted owner when one is named", async () => {
@@ -300,7 +323,100 @@ test("a cache made with trusted owners loads only their records", async () => {
   assert.deepEqual(hosts(await (await cacheHolding(contents, { trustedOwnerAddresses: owner.address.toLowerCase() })).cache.load()), [
     addrOf("trusted.example.com"),
   ]);
-  assert.deepEqual(await (await cacheHolding(contents, { trustedOwnerAddresses: [] })).cache.load(), []);
+});
+
+test("a cache whose list of trusted owners comes out empty loads as one without the option", async () => {
+  const now = Date.now();
+  const contents = [
+    await attested({ host: "trusted.example.com", updatedAt: now - 1_000 }),
+    await attested({
+      host: "other.example.com",
+      updatedAt: now - 2_000,
+      peerId: OTHER_PEER,
+      registrationId: "relay:orbitdb-relay:orbitdb-relay:instance-2",
+      signedBy: otherOwner,
+      publishedBy: otherPublisher,
+    }),
+    walletSigned({ host: "plain.example.com", updatedAt: now - 3_000, registrationId: "relay:orbitdb-relay:orbitdb-relay:instance-3" }),
+  ];
+  const unset = await (await cacheHolding(contents)).cache.load();
+  assert.equal(unset.length, 3);
+  for (const trustedOwnerAddresses of [[], "", ["0x1234"], ["owner", null]]) {
+    const { cache } = await cacheHolding(contents, { trustedOwnerAddresses });
+    assert.deepEqual(await cache.load(), unset, JSON.stringify(trustedOwnerAddresses));
+    // The same through cached discovery, with a cache made without the option.
+    const plain = (await cacheHolding(contents)).cache;
+    const withList = await discoverAlephBootstrapMultiaddrsCached({ cache: plain, refresh: "never", trustedOwnerAddresses });
+    const without = await discoverAlephBootstrapMultiaddrsCached({ cache: plain, refresh: "never" });
+    assert.deepEqual(withList, without);
+    assert.equal(withList.addrs.length, 3);
+  }
+  // An edited record is still dropped: verification does not depend on the list.
+  const { storage, cache } = await cacheHolding(contents, { trustedOwnerAddresses: [] });
+  const stored = JSON.parse(await storage.getItem(cache.key));
+  stored.records[0].content.multiaddrs = [addrOf("edited.example.com")];
+  await storage.setItem(cache.key, JSON.stringify(stored));
+  assert.equal((await cache.load()).length, 2);
+});
+
+function serviceLog(init) {
+  const lines = [];
+  const components = {
+    peerStore: { merge: async () => {} },
+    connectionManager: { openConnection: async () => {}, getConnections: () => [] },
+    logger: { forComponent: () => (...args) => lines.push(args) },
+  };
+  const service = alephBootstrapDiscovery({
+    cache: createAlephRelayCache({ storage: memoryRelayCacheStorage() }),
+    refresh: "never",
+    ...init,
+  })(components);
+  return { service, lines, about: () => lines.filter(([format]) => String(format).startsWith("trustedOwnerAddresses")) };
+}
+
+test("the discovery service logs once that entries were skipped and that the list came out empty", async () => {
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
+
+  const mixed = serviceLog({ trustedOwnerAddresses: ["0x1234", owner.address, ""] });
+  mixed.service.start();
+  mixed.service.afterStart();
+  await settle();
+  mixed.service.stop();
+  mixed.service.start();
+  mixed.service.afterStart();
+  await settle();
+  mixed.service.stop();
+  assert.deepEqual(mixed.about(), [
+    ["trustedOwnerAddresses: %d of %d entries are not EVM addresses and were skipped", 2, 3],
+  ]);
+
+  const none = serviceLog({ trustedOwnerAddresses: ["0x1234"] });
+  none.service.start();
+  none.service.afterStart();
+  await settle();
+  none.service.stop();
+  assert.deepEqual(none.about(), [
+    ["trustedOwnerAddresses: %d of %d entries are not EVM addresses and were skipped", 1, 1],
+    ["trustedOwnerAddresses names no valid address; relays of every owner are accepted"],
+  ]);
+
+  const empty = serviceLog({ trustedOwnerAddresses: [] });
+  empty.service.start();
+  empty.service.afterStart();
+  await settle();
+  empty.service.stop();
+  assert.deepEqual(empty.about(), [
+    ["trustedOwnerAddresses names no valid address; relays of every owner are accepted"],
+  ]);
+
+  for (const init of [{}, { trustedOwnerAddresses: owner.address }]) {
+    const quiet = serviceLog(init);
+    quiet.service.start();
+    quiet.service.afterStart();
+    await settle();
+    quiet.service.stop();
+    assert.deepEqual(quiet.about(), []);
+  }
 });
 
 test("cached discovery puts remembered records through the checks it was asked for", async () => {

@@ -121,8 +121,14 @@ A record then counts only when its dual-key attestation verifies and the
 address recovered from the signature of its owner authorization is one of the
 named ones; the `ownerAddress` field alone does not make a record count. Naming
 owners requires the attestation. Addresses are compared without regard to
-letter case, an empty list accepts none, and an entry that is not an EVM
-address throws.
+letter case.
+
+An entry that is not an EVM address is skipped, and nothing throws. An empty
+list, or a list with no valid address, restricts nothing: it counts as the
+option not being set, and records of every owner are accepted. So check the
+value you pass: a mistyped address leaves no owner restriction in place.
+`alephBootstrapDiscovery` says so in its libp2p log (`le-space:aleph-bootstrap`),
+once, when entries were skipped or the list names no valid address.
 
 ## Remembering relays between starts
 

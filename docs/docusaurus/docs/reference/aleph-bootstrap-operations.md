@@ -228,7 +228,8 @@ What is implemented today:
 - consumer-side discovery takes, per relay identity, the newest fresh record
   that passes the checks the reader asked for
 - a reader can name the owner address it trusts (`trustedOwnerAddresses`);
-  only a record whose owner authorization that owner signed is then chosen
+  only a record whose owner authorization that owner signed is then chosen.
+  An empty list, or one with no valid address, restricts nothing
 - consumer-side discovery treats registrations older than 24 hours as stale;
   both relay reference images refresh immediately after configuration and then
   every six hours with up to 15 minutes of randomized delay

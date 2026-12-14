@@ -367,9 +367,15 @@ How `trustedOwnerAddresses` behaves:
 - naming owners requires the attestation and its verification, whatever
   `requireDualKeyAttestation` and `verifyDualKeyAttestation` are set to
 - addresses are compared without regard to letter case
-- leaving the option out accepts every owner; an empty list accepts none
-- an entry that is not an EVM address throws, so a mistyped address is seen
-  on the first call
+- an entry that is not an EVM address (`0x` and 40 hex digits) is skipped;
+  nothing throws
+- an empty list, or a list with no valid address, restricts nothing: it counts
+  as the option not being set, and records of every owner are accepted as
+  without it. A mistyped address therefore leaves the reader without an owner
+  restriction, not without relays
+- `alephBootstrapDiscovery` writes one line to its libp2p log
+  (`le-space:aleph-bootstrap`) when entries were skipped, and one when the
+  list names no valid address; the other functions report nothing
 - combined with the order above: when a trusted owner's record and newer
   records of the same registration from elsewhere are both listed, the trusted
   owner's record is the one taken
