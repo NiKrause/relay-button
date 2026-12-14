@@ -697,3 +697,115 @@ test("addresses joined with commas, or written without 0x, restrict nothing", as
     assert.deepEqual(await discover(contents, { trustedOwnerAddresses }), [addrOf("other.example.com")]);
   }
 });
+
+test("the authorization's registration has to be the content's, not the beginning of it", async () => {
+  const mismatch = "Owner authorization registrationId does not match the bootstrap content.";
+  // The id a deployment is known by, without its instance.
+  const prefix = await authorizedFor({
+    authorization: { registrationId: "relay:orbitdb-relay:orbitdb-relay", instanceItemHash: null },
+  });
+  assert.deepEqual(prefix, { ok: false, errors: [mismatch] });
+  // And the other way round: the content's id is the beginning of the authorization's.
+  const longer = await authorizedFor({
+    content: { registrationId: "relay:orbitdb-relay:orbitdb-relay" },
+    authorization: { registrationId: `relay:orbitdb-relay:orbitdb-relay:${INSTANCE}`, instanceItemHash: null },
+  });
+  assert.deepEqual(longer, { ok: false, errors: [mismatch] });
+  const cased = await authorizedFor({
+    authorization: { registrationId: `RELAY:orbitdb-relay:orbitdb-relay:${INSTANCE}`, instanceItemHash: null },
+  });
+  assert.deepEqual(cased, { ok: false, errors: [mismatch] });
+});
+
+test("the instance is the item hash the registration id ends in, not one elsewhere in it", async () => {
+  const mismatch = "Owner authorization instanceItemHash does not match the registration of the bootstrap content.";
+  const only = { registrationId: null, instanceItemHash: INSTANCE };
+  for (const registrationId of [
+    `relay:${INSTANCE}:orbitdb-relay:${OTHER_INSTANCE}`,
+    `relay:orbitdb-relay:${INSTANCE}:name`,
+    `relay:orbitdb-relay:orbitdb-relay:${INSTANCE}:`,
+    `relay:orbitdb-relay:orbitdb-relay:${INSTANCE}0`,
+    `relay:orbitdb-relay:orbitdb-relay:x${INSTANCE}`,
+  ]) {
+    assert.deepEqual(await authorizedFor({ content: { registrationId }, authorization: only }), {
+      ok: false,
+      errors: [mismatch],
+    }, registrationId);
+  }
+  for (const registrationId of [`relay:orbitdb-relay:orbitdb-relay:${INSTANCE}`, `other:${INSTANCE}`, INSTANCE]) {
+    assert.equal((await authorizedFor({ content: { registrationId }, authorization: only })).ok, true, registrationId);
+  }
+});
+
+test("an authorization that has expired does not verify", async () => {
+  const now = Date.now();
+  assert.deepEqual(await authorizedFor({ authorization: { expiresAt: now - 1_000 } }), {
+    ok: false,
+    errors: ["Owner authorization has expired."],
+  });
+  assert.equal((await authorizedFor({ authorization: { expiresAt: now + 3_600_000 } })).ok, true);
+  // And discovery leaves the record out.
+  const expired = await attested({ host: "expired.example.com", updatedAt: now - 1_000 });
+  expired.authorization.payload.expiresAt = now - 500;
+  expired.authorization.signature = await owner.signMessage({ message: JSON.stringify(expired.authorization.payload) });
+  const valid = await attested({ host: "valid.example.com", updatedAt: now - 60_000 });
+  assert.deepEqual(await discover([expired, valid], { trustedOwnerAddresses: owner.address }), [addrOf("valid.example.com")]);
+});
+
+test("a value that is no string and no list, such as a Set, restricts nothing", async () => {
+  const now = Date.now();
+  const contents = [
+    await attested({ host: "other.example.com", updatedAt: now - 1_000, signedBy: otherOwner, publishedBy: otherPublisher }),
+  ];
+  for (const trustedOwnerAddresses of [new Set([owner.address]), { 0: owner.address, length: 1 }, 7]) {
+    assert.deepEqual(await discover(contents, { trustedOwnerAddresses }), [addrOf("other.example.com")]);
+  }
+});
+
+// A verdict belongs to a record, not to its registration and time.
+
+/** A fetch that serves posts in pages; every post has the same item hash. */
+function sameHashFetch(contents) {
+  const pages = [];
+  const fetchImpl = async (input) => {
+    const url = new URL(input);
+    const page = Number(url.searchParams.get("page"));
+    const per = Number(url.searchParams.get("pagination"));
+    pages.push(page);
+    const posts = contents.slice((page - 1) * per, page * per).map((content) => ({
+      item_hash: "same-item-hash",
+      hash: "same-item-hash",
+      address: publisher.address,
+      type: "relay-bootstrap-v2",
+      ref: "simple-todo-bootstrap",
+      time: content.updatedAt / 1000,
+      content,
+    }));
+    return new Response(JSON.stringify({ posts }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  return { fetch: fetchImpl, pages };
+}
+
+test("a valid record and an edited copy of it are told apart, on one page and across two", async () => {
+  const updatedAt = Date.now() - 1_000;
+  const valid = await attested({ host: "valid.example.com", updatedAt });
+  // The same registration, time and signatures; the address list was edited.
+  const copy = structuredClone(valid);
+  copy.multiaddrs = [addrOf("edited.example.com")];
+
+  for (const order of [[copy, valid], [valid, copy]]) {
+    for (const pagination of [50, 1]) {
+      for (const options of [{}, { requireDualKeyAttestation: true }, { trustedOwnerAddresses: owner.address }]) {
+        const registry = sameHashFetch(order);
+        const label = `${order[0] === copy ? "copy first" : "valid first"}, pagination ${pagination}, ${JSON.stringify(Object.keys(options))}`;
+        assert.deepEqual(
+          await discoverAlephBootstrapMultiaddrs({ fetch: registry.fetch, pagination, ...options }),
+          [addrOf("valid.example.com")],
+          label,
+        );
+        // With one post a page and the copy first, the valid record is on page 2.
+        if (pagination === 1) assert.deepEqual(registry.pages, order[0] === copy ? [1, 2] : [1], label);
+      }
+    }
+  }
+});

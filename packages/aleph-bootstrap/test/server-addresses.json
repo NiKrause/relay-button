@@ -443,5 +443,65 @@
     "addr": "/ip6/2a01:4f9:c010:1:2:3:4::5/tcp/9091/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     "kind": null,
     "why": "no group left for ::"
+  },
+  {
+    "addr": "/ip4/93.186.192.85/tcp/24001/ipfs/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "seven parts, the sixth is not p2p"
+  },
+  {
+    "addr": "/ip4/93.186.192.85/udp/24004/quic-v1/ipfs/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "eight parts, the seventh is not p2p"
+  },
+  {
+    "addr": "/ip4/93.186.192.85/udp/24004/quic-v1/p2p",
+    "kind": null,
+    "why": "QUIC without a peer ID value"
+  },
+  {
+    "addr": " /ip4/93.186.192.85/tcp/24001/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "leading space"
+  },
+  {
+    "addr": "/ip4/93.186.192.85/tcp/24001/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa ",
+    "kind": null,
+    "why": "trailing space"
+  },
+  {
+    "addr": "/ip4/93.186.192.85/tcp/24001/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+    "kind": null,
+    "why": "trailing line feed"
+  },
+  {
+    "addr": "\t/ip4/93.186.192.85/udp/24004/quic-v1/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "leading tab"
+  },
+  {
+    "addr": "\ufeff/ip4/93.186.192.85/tcp/24001/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "leading byte-order mark"
+  },
+  {
+    "addr": "\u001c/ip4/93.186.192.85/tcp/24001/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "leading U+001C"
+  },
+  {
+    "addr": "/ip4/93.186.192.85/tcp/24001/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\u0085",
+    "kind": null,
+    "why": "trailing U+0085"
+  },
+  {
+    "addr": "\u00a0/ip4/93.186.192.85/udp/24004/quic-v1/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": null,
+    "why": "leading no-break space"
+  },
+  {
+    "addr": "/ip4/93.186.192.85/udp/24004/quic-v1/p2p/12D3KooWAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\u2028",
+    "kind": null,
+    "why": "trailing line separator"
   }
 ]

@@ -120,7 +120,9 @@ test("one server address of each kind comes before a second, and the given order
   assert.deepEqual(await serverOf([QUIC_2, TCP_2, QUIC, TCP], limit(4)), [TCP_2, QUIC_2, TCP, QUIC]);
   assert.deepEqual(await serverOf([TCP_2, TCP]), [TCP_2, TCP]);
   assert.deepEqual(await serverOf([TCP_2, TCP], limit(1)), [TCP_2]);
+  // Equal addresses count once; one with white space around it is not of the form.
   assert.deepEqual(await serverOf([TCP, TCP, ` ${TCP} `, QUIC], limit(3)), [TCP, QUIC]);
+  assert.deepEqual(await serverOf([` ${TCP}`, `${QUIC}\n`, TCP_2], limit(3)), [TCP_2]);
 });
 
 type TableRow = { addr: string; kind: "tcp" | "quic-v1" | null; why: string };
@@ -136,7 +138,20 @@ test("the guest script and the package follow one table of server addresses", as
     "[(lambda kind: None if kind is None else module.SERVER_MULTIADDR_KINDS[kind])(module.server_multiaddr_kind(addr)) for addr in args]",
     table.map((row) => row.addr),
   )) as Array<string | null>;
+  // The selection takes each address as it is, in both: listed or not, unchanged.
+  const { selectServerDialableRelayBootstrapMultiaddrs } = await import("../../aleph-bootstrap/src/index.ts");
+  const selectedByScript = (await call(
+    "[module.select_server_multiaddrs([addr]) for addr in args]",
+    table.map((row) => row.addr),
+  )) as string[][];
   table.forEach((row, index) => {
+    const expected = row.kind != null ? [row.addr] : [];
+    assert.deepEqual(selectedByScript[index], expected, `script selection, ${row.why}: ${JSON.stringify(row.addr)}`);
+    assert.deepEqual(
+      selectServerDialableRelayBootstrapMultiaddrs([row.addr]),
+      expected,
+      `package selection, ${row.why}: ${JSON.stringify(row.addr)}`,
+    );
     assert.equal(fromScript[index], row.kind, `script, ${row.why}: ${row.addr}`);
     assert.equal(isServerDialableMultiaddr(row.addr), row.kind != null, `package, ${row.why}: ${row.addr}`);
   });
@@ -155,6 +170,8 @@ test("the guest script and the package pick the same server addresses in the sam
     [QUIC_2, TCP_2, QUIC, TCP],
     [PROXY_V4, AUTOTLS],
     [`/ip4/10.0.0.2/tcp/9091/p2p/${PEER}`, `/ip4/203.0.113.10/tcp/9091/p2p/${PEER}`, QUIC],
+    [` ${TCP}`, `\ufeff${TCP_2}`, `\u001c${QUIC}`, `${QUIC_2}\u0085`, `${TCP}\t`],
+    [`${TCP} `, TCP, TCP, QUIC, QUIC],
   ];
   for (const value of [0, 1, 2, 3, 5]) {
     const fromScript = await call(

@@ -62,7 +62,9 @@ By default, discovery will:
   holds among the pages read: discovery stops at the first page after which
   it has a relay to return, and reads at most `maxPages` pages
 - accept an owner authorization only for the registration, profile and
-  instance it was signed for
+  instance it was signed for. An authorization counts for as much as it
+  names: one that names none of the three counts for any registration of that
+  publisher and peer ID, so a signer that means one registration names it
 
 ## Scoping discovery
 
@@ -130,9 +132,10 @@ letter case.
 An entry that is not an EVM address is skipped, and nothing throws. An empty
 list, or a list with no valid address, restricts nothing: it counts as the
 option not being set, and records of every owner are accepted. So check the
-value you pass: a mistyped address leaves no owner restriction in place. Two
-values that look right and restrict nothing are several addresses joined with
-commas in one string (pass a list) and an address without its `0x`.
+value you pass: a mistyped address leaves no owner restriction in place.
+Values that look right and restrict nothing are several addresses joined with
+commas in one string (pass a list), an address without its `0x`, and a value
+that is neither a string nor an array, such as a `Set` (pass `[...set]`).
 `alephBootstrapDiscovery` says so in its libp2p log (`le-space:aleph-bootstrap`),
 once, when entries were skipped or the list names no valid address.
 

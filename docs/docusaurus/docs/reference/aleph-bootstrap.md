@@ -109,6 +109,8 @@ The address has to be exactly of that form (`isServerDialableMultiaddr`):
 - the port is a number from 1 to 65535
 - nothing stands between the transport and `/p2p/<peer id>`, and nothing
   follows it
+- the address is taken as it is: nothing is stripped, so white space or any
+  other character before or after it makes it no server address
 
 The guest script and the package apply this one rule, and the tests run one
 table of addresses through both.
@@ -121,8 +123,10 @@ so does a reader that sets `allowInsecureWebSockets`. A reader that passes
 
 The `orbitdb-relay` guest publishes its list this way, and so do
 `createRelayBootstrapPost` and `signRelayBootstrapProof`, which the deployer's
-own registration uses: for the same addresses it lists the same ones in the
-same order as the guest. The helper option `serverMultiaddrLimit` sets how
+own registration uses. For the same addresses, the server part of its list is
+the same as the guest's, in the same order; the browser part is chosen by each
+side's own browser rules, which agree on the addresses a deployment has and
+can differ on unusual ones. The helper option `serverMultiaddrLimit` sets how
 many server addresses are listed (default 2; 1 lists plain TCP only, 0 none).
 The guest script reads the same number from the environment variable
 `ALEPH_BOOTSTRAP_SERVER_MULTIADDR_LIMIT` of its own process. The refresh unit
@@ -441,14 +445,22 @@ How `trustedOwnerAddresses` behaves:
   as the option not being set, and records of every owner are accepted as
   without it. A mistyped address therefore leaves the reader without an owner
   restriction, not without relays
-- two values that look right and restrict nothing: several addresses joined
-  with commas in one string (`'0xAb…,0xCd…'`; pass a list instead), and an
-  address written without its `0x`
+- values that look right and restrict nothing: several addresses joined with
+  commas in one string (`'0xAb…,0xCd…'`; pass a list instead), an address
+  written without its `0x`, and a value that is neither a string nor an array,
+  such as a `Set` of addresses (pass `[...set]`)
 - the authorization has to be for this record. Whatever of `registrationId`,
   `profile` and `instanceItemHash` the owner signed has to be that of the
   record that carries the authorization, so an authorization given for one
-  registration does not count under another. The instance is compared with
-  the item hash the registration id ends in. The version is not compared
+  registration does not count under another. The registration id has to be
+  equal, not only begin the same. The instance is compared with the item hash
+  the registration id ends in. The version is not compared
+- an authorization counts for as much as it names. One that names no
+  registration, profile or instance counts for any registration of that
+  publisher and peer ID. One that names only the instance counts for any
+  registration id that ends in that item hash. A signer that means one
+  registration names its `registrationId` in the authorization
+- an authorization whose `expiresAt` has passed does not verify
 - `alephBootstrapDiscovery` writes one line to its libp2p log
   (`le-space:aleph-bootstrap`) when entries were skipped, and one when the
   list names no valid address; the other functions report nothing

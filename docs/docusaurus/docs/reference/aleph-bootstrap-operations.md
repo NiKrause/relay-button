@@ -151,7 +151,7 @@ write-side cleanup first.
 ### Network Retention
 
 As far as we currently understand it, Aleph messages are not automatically
-deleted after 7 days just because our discovery code ignores them.
+deleted after 24 hours just because our discovery code ignores them.
 
 The current working assumption is:
 
@@ -230,10 +230,11 @@ What is implemented today:
 - a reader can name the owner address it trusts (`trustedOwnerAddresses`);
   only a record whose owner authorization that owner signed is then chosen.
   An empty list, or one with no valid address, restricts nothing; several
-  addresses joined with commas in one string, or an address without `0x`,
-  are such values
+  addresses joined with commas in one string, an address without `0x`, or
+  a `Set` in place of an array are such values
 - an owner authorization counts only for the registration, profile and
-  instance it names
+  instance it names; one that names none of them counts for any registration
+  of that publisher and peer ID
 - the choice is made among the pages discovery read: by default it stops at
   the first page that yields a relay and reads at most the 250 newest posts
 - consumer-side discovery treats registrations older than 24 hours as stale;
@@ -365,7 +366,7 @@ browser-side verification, and whether the relay key doubles as the libp2p
 identity were all answered by building it; these were not.
 
 1. How long does an un-forgotten bootstrap `POST` actually survive on Aleph?
-   The 7-day filter consumers apply is an app-side freshness rule, not a
+   The 24-hour filter consumers apply is an app-side freshness rule, not a
    retention guarantee, and we have no confirmation from upstream either way.
 2. What `FORGET` flow should an operator follow to remove a stale or mistaken
    registration by hand? Automatic self-forget covers our own refresh traffic,

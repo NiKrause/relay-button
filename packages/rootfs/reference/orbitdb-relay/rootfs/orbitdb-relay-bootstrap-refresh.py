@@ -224,7 +224,9 @@ def select_compact_multiaddrs(values: list[str]) -> list[str]:
 #   most one `::`; no zone, no embedded IPv4;
 # - the IP is public: not in one of the ranges listed below;
 # - the port is 1-65535 in ASCII digits without a leading zero;
-# - the peer ID is letters and digits.
+# - the peer ID is letters and digits;
+# - the address is taken as it is: nothing is stripped, so white space or any
+#   other character before or after the form makes it no server address.
 # Plain TCP and QUIC are the two kinds a browser cannot dial, so a server
 # address never reaches a browser reader, whatever options it reads with.
 # The ranges are written out, not taken from the `ipaddress` module, whose
@@ -363,7 +365,9 @@ def select_server_multiaddrs(values: list[str]) -> list[str]:
     limit = max(0, SERVER_MULTIADDR_LIMIT)
     seen_of_kind = [0] * len(SERVER_MULTIADDR_KINDS)
     ranked: list[tuple[int, int, int, str]] = []
-    candidates = dedupe([value.strip() for value in values if isinstance(value, str)])
+    # Nothing is stripped: an address with anything before or after the exact
+    # form is not a server address. Equal addresses count once.
+    candidates = dedupe([value for value in values if isinstance(value, str)])
     for position, addr in enumerate(candidates):
         kind = server_multiaddr_kind(addr)
         if kind is None:

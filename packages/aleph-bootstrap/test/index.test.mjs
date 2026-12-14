@@ -266,7 +266,9 @@ test("one server address of each kind comes before a second, and the given order
   );
   assert.deepEqual(selectServerDialableRelayBootstrapMultiaddrs([S_TCP_2, S_TCP]), [S_TCP_2, S_TCP]);
   assert.deepEqual(selectServerDialableRelayBootstrapMultiaddrs([S_TCP_2, S_TCP], 1), [S_TCP_2]);
+  // Equal addresses count once; one with white space around it is not of the form.
   assert.deepEqual(selectServerDialableRelayBootstrapMultiaddrs([S_TCP, S_TCP, ` ${S_TCP} `, S_QUIC], 3), [S_TCP, S_QUIC]);
+  assert.deepEqual(selectServerDialableRelayBootstrapMultiaddrs([` ${S_TCP}`, `${S_QUIC}\n`, S_TCP_2], 3), [S_TCP_2]);
 });
 
 test("a registration of a relay with TCP and QUIC lists both after its browser addresses", () => {

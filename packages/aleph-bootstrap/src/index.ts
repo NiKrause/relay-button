@@ -328,7 +328,9 @@ export function selectCompactRelayBootstrapMultiaddrs(
 //   most one `::`; no zone, no embedded IPv4;
 // - the IP is public: not in one of the ranges listed below;
 // - the port is 1-65535 in ASCII digits without a leading zero;
-// - the peer ID is letters and digits.
+// - the peer ID is letters and digits;
+// - the address is taken as it is: nothing is stripped, so white space or any
+//   other character before or after the form makes it no server address.
 // Plain TCP and QUIC are the two kinds a browser cannot dial, so a server
 // address never reaches a browser reader, whatever options it reads with.
 // ---------------------------------------------------------------------------
@@ -478,8 +480,10 @@ export function selectServerDialableRelayBootstrapMultiaddrs(
 ): string[] {
   const seenOfKind = new Array<number>(SERVER_MULTIADDR_KINDS.length).fill(0);
   const ranked: { addr: string; nth: number; kind: number; index: number }[] = [];
-  dedupeMultiaddrs(addrs).forEach((addr, index) => {
-    const kind = serverMultiaddrKind(addr);
+  // Nothing is stripped: an address with anything before or after the exact
+  // form is not a server address. Equal addresses count once.
+  [...new Set(addrs)].forEach((addr, index) => {
+    const kind = typeof addr === "string" ? serverMultiaddrKind(addr) : null;
     if (kind == null) return;
     ranked.push({ addr, nth: seenOfKind[kind], kind, index });
     seenOfKind[kind] += 1;
@@ -1206,14 +1210,15 @@ export async function verifyRelayBootstrapProof(
 }
 
 /**
- * The instance a registration id names: its last part, when that is an item
- * hash (`relay:<profile>:<name>:<64 hex digits>`), in lower case.
+ * The instance a registration id names: the item hash it ends in
+ * (`relay:<profile>:<name>:<64 hex digits>`), in lower case. An item hash
+ * anywhere else in the id is not the instance.
  */
 function registrationInstanceItemHash(
   registrationId: string | null | undefined,
 ): string | null {
-  const last = (registrationId ?? "").split(":").filter(Boolean).at(-1) ?? "";
-  return /^[0-9a-fA-F]{64}$/.test(last) ? last.toLowerCase() : null;
+  const match = /(?:^|:)([0-9a-fA-F]{64})$/.exec(registrationId ?? "");
+  return match ? match[1].toLowerCase() : null;
 }
 
 /**
