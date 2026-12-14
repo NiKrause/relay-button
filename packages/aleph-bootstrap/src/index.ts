@@ -1099,23 +1099,37 @@ export async function verifyRelayBootstrapAuthorization(
   authorization: RelayBootstrapAuthorizationRecord | null | undefined,
   options: { now?: number } = {},
 ): Promise<RelayBootstrapVerificationResult> {
+  const { errors } = await checkRelayBootstrapAuthorization(authorization, options);
+  return { ok: errors.length === 0, errors };
+}
+
+/**
+ * The checks of {@link verifyRelayBootstrapAuthorization}, with the address
+ * its one signature recovery found, so a caller that needs the owner does not
+ * recover it a second time.
+ */
+async function checkRelayBootstrapAuthorization(
+  authorization: RelayBootstrapAuthorizationRecord | null | undefined,
+  options: { now?: number } = {},
+): Promise<{ errors: string[]; recovered: string | null }> {
   const errors: string[] = [];
+  let recovered: string | null = null;
   if (!authorization) {
     errors.push("Missing owner authorization.");
-    return { ok: false, errors };
+    return { errors, recovered };
   }
 
   if (authorization.scheme !== RELAY_BOOTSTRAP_SIGNATURE_SCHEME) {
     errors.push(
       `Unsupported owner authorization scheme: ${authorization.scheme}`,
     );
-    return { ok: false, errors };
+    return { errors, recovered };
   }
 
   const payload = authorization.payload;
   const serialized = serializeOwnerAuthorizationPayload(payload);
   try {
-    const recovered = await recoverAddressForSignature(
+    recovered = await recoverAddressForSignature(
       serialized,
       authorization.signature,
     );
@@ -1139,7 +1153,7 @@ export async function verifyRelayBootstrapAuthorization(
     errors.push("Owner authorization has expired.");
   }
 
-  return { ok: errors.length === 0, errors };
+  return { errors, recovered };
 }
 
 export async function verifyRelayBootstrapProof(
@@ -1223,18 +1237,35 @@ export async function verifyRelayBootstrapDualKeyContent(
     return { ok: false, errors };
   }
 
+  // With trusted owners named, a record whose authorization names another
+  // owner cannot pass, whatever its signatures say. It is turned away here,
+  // before any signature is recovered: on an open list most records are of
+  // that kind, and recovery is the expensive part.
+  const untrusted = "Owner authorization is not signed by a trusted owner.";
   if (trustedOwners) {
-    const owner = await recoverRelayBootstrapOwnerAddress(content.authorization);
-    if (!owner || !trustedOwners.has(normalizeAddress(owner))) {
-      errors.push("Owner authorization is not signed by a trusted owner.");
+    const claimed = content.authorization?.payload.ownerAddress;
+    if (!claimed || !trustedOwners.has(normalizeAddress(claimed))) {
+      return { ok: false, errors: [untrusted] };
     }
   }
 
-  const authorization = await verifyRelayBootstrapAuthorization(
+  const authorization = await checkRelayBootstrapAuthorization(
     content.authorization,
     options,
   );
   errors.push(...authorization.errors);
+  // The owner is who signed: the address recovered above, once.
+  if (
+    trustedOwners &&
+    !(
+      authorization.recovered &&
+      trustedOwners.has(normalizeAddress(authorization.recovered))
+    )
+  ) {
+    // Nothing the relay proof says can change this; it is not recovered.
+    errors.push(untrusted);
+    return { ok: false, errors };
+  }
 
   const expectedPublisherAddress =
     content.publisherAddress ??
@@ -1592,6 +1623,29 @@ type RelayBootstrapTrustOptions = Pick<
  */
 function relayBootstrapTrustCheck(
   options: RelayBootstrapTrustOptions = {},
+  verdicts?: RelayBootstrapVerdicts,
+): (post: RelayBootstrapPostRecord) => Promise<boolean> {
+  const check = uncachedRelayBootstrapTrustCheck(options);
+  if (!verdicts) return check;
+  return (post) => {
+    let verdict = verdicts.get(post);
+    if (!verdict) {
+      verdict = check(post);
+      verdicts.set(post, verdict);
+    }
+    return verdict;
+  };
+}
+
+/**
+ * What the trust check said about each record, kept for one read of the list:
+ * discovery looks at the collected records again after every page, and a
+ * record is checked once however often it is looked at.
+ */
+type RelayBootstrapVerdicts = WeakMap<RelayBootstrapPostRecord, Promise<boolean>>;
+
+function uncachedRelayBootstrapTrustCheck(
+  options: RelayBootstrapTrustOptions = {},
 ): (post: RelayBootstrapPostRecord) => Promise<boolean> {
   const trustedOwners = normalizeTrustedOwnerAddresses(
     options.trustedOwnerAddresses,
@@ -1639,20 +1693,30 @@ async function filterTrustedRelayBootstrapPosts(
  */
 export async function selectTrustedRelayBootstrapPosts(
   posts: readonly RelayBootstrapPostRecord[],
-  options: Pick<
-    DiscoverAlephBootstrapOptions,
-    | "maxAgeMs"
-    | "profile"
-    | "registrationId"
-    | "requireDualKeyAttestation"
-    | "verifyDualKeyAttestation"
-    | "trustedOwnerAddresses"
-    | "onUnsupportedPost"
-  > & { now?: number } = {},
+  options: SelectTrustedRelayBootstrapPostsOptions = {},
+): Promise<RelayBootstrapPostRecord[]> {
+  return selectTrustedRelayBootstrapPostsWith(posts, options);
+}
+
+type SelectTrustedRelayBootstrapPostsOptions = Pick<
+  DiscoverAlephBootstrapOptions,
+  | "maxAgeMs"
+  | "profile"
+  | "registrationId"
+  | "requireDualKeyAttestation"
+  | "verifyDualKeyAttestation"
+  | "trustedOwnerAddresses"
+  | "onUnsupportedPost"
+> & { now?: number };
+
+async function selectTrustedRelayBootstrapPostsWith(
+  posts: readonly RelayBootstrapPostRecord[],
+  options: SelectTrustedRelayBootstrapPostsOptions,
+  verdicts?: RelayBootstrapVerdicts,
 ): Promise<RelayBootstrapPostRecord[]> {
   const maxAgeMs = options.maxAgeMs ?? DEFAULT_BOOTSTRAP_MAX_AGE_MS;
   const now = options.now ?? Date.now();
-  const passes = relayBootstrapTrustCheck(options);
+  const passes = relayBootstrapTrustCheck(options, verdicts);
 
   const current = usableRelayBootstrapPosts(
     posts,
@@ -1705,6 +1769,7 @@ export async function discoverAlephBootstrapRecords(
   const startPage = options.page ?? 1;
   const maxPages = Math.max(1, options.maxPages ?? DEFAULT_BOOTSTRAP_MAX_PAGES);
   const collectedPosts: RelayBootstrapPostRecord[] = [];
+  const verdicts: RelayBootstrapVerdicts = new WeakMap();
 
   for (let offset = 0; offset < maxPages; offset += 1) {
     const page = startPage + offset;
@@ -1715,14 +1780,18 @@ export async function discoverAlephBootstrapRecords(
     });
     collectedPosts.push(...pagePosts);
 
-    const trustedPosts = await selectTrustedRelayBootstrapPosts(collectedPosts, {
-      maxAgeMs: options.maxAgeMs,
-      profile: options.profile,
-      registrationId: options.registrationId,
-      requireDualKeyAttestation: options.requireDualKeyAttestation,
-      verifyDualKeyAttestation: options.verifyDualKeyAttestation,
-      trustedOwnerAddresses: options.trustedOwnerAddresses,
-    });
+    const trustedPosts = await selectTrustedRelayBootstrapPostsWith(
+      collectedPosts,
+      {
+        maxAgeMs: options.maxAgeMs,
+        profile: options.profile,
+        registrationId: options.registrationId,
+        requireDualKeyAttestation: options.requireDualKeyAttestation,
+        verifyDualKeyAttestation: options.verifyDualKeyAttestation,
+        trustedOwnerAddresses: options.trustedOwnerAddresses,
+      },
+      verdicts,
+    );
     const addrs = relayBootstrapPostsToMultiaddrs(
       trustedPosts,
       browserDialableOnly,
@@ -2065,14 +2134,9 @@ function cachedRecordsToMultiaddrs(
 function cacheFor(options: DiscoverAlephBootstrapCachedOptions): AlephRelayCache {
   return (
     options.cache ??
-    createAlephRelayCache({
-      key: relayCacheKey(options),
-      maxAgeMs: options.maxAgeMs,
-      requireDualKeyAttestation: options.requireDualKeyAttestation,
-      verifyDualKeyAttestation: options.verifyDualKeyAttestation,
-      trustedOwnerAddresses: options.trustedOwnerAddresses,
-      now: options.now,
-    })
+    // The trust options are not handed to this cache: cached discovery puts
+    // what any cache returns through them, in one place.
+    createAlephRelayCache({ key: relayCacheKey(options), maxAgeMs: options.maxAgeMs, now: options.now })
   );
 }
 

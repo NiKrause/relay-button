@@ -216,6 +216,18 @@ test("trustedOwnerAddresses goes by the signature, not by the ownerAddress field
   });
   assert.deepEqual(await discover([named, contentOnly], { trustedOwnerAddresses: owner.address }), []);
   assert.equal((await recoverRelayBootstrapOwnerAddress(named.authorization)).toLowerCase(), otherOwner.address.toLowerCase());
+  // Said for the record itself, apart from the fields not matching the signature.
+  const [namedPost] = await fetchAlephBootstrapPosts({ fetch: registryFetch([named]).fetch });
+  const verdict = await verifyRelayBootstrapDualKeyContent(namedPost.content, { trustedOwnerAddresses: owner.address });
+  assert.equal(verdict.ok, false);
+  assert.ok(verdict.errors.includes("Owner authorization is not signed by a trusted owner."), verdict.errors.join(" | "));
+  assert.ok(verdict.errors.includes("Owner authorization signature does not recover the owner address."));
+  // A record that names another owner is turned away on that alone.
+  const [contentOnlyPost] = await fetchAlephBootstrapPosts({ fetch: registryFetch([contentOnly]).fetch });
+  assert.deepEqual(
+    await verifyRelayBootstrapDualKeyContent(contentOnlyPost.content, { trustedOwnerAddresses: owner.address }),
+    { ok: false, errors: ["Owner authorization is not signed by a trusted owner."] },
+  );
   // Not turned off by the option that skips verification.
   assert.deepEqual(
     await discover([named, contentOnly], { trustedOwnerAddresses: owner.address, verifyDualKeyAttestation: false }),
@@ -449,7 +461,7 @@ test("cached discovery puts remembered records through the checks it was asked f
   assert.deepEqual(next.addrs, [addrOf("trusted.example.com")]);
 });
 
-test("the default cache of cached discovery carries the trusted owners", async () => {
+test("records in the default cache of cached discovery go through the trusted-owner check", async () => {
   const now = Date.now();
   const storage = memoryRelayCacheStorage();
   const original = globalThis.localStorage;
@@ -594,4 +606,80 @@ test("discovery leaves out a record that carries an authorization given for anot
   assert.deepEqual(await discover([borrowed, genuine], { trustedOwnerAddresses: owner.address }), [
     addrOf("genuine.example.com"),
   ]);
+});
+
+// More than one page.
+
+/** A fetch that serves `contents` in pages and notes which pages were asked for. */
+function pagedFetch(contents) {
+  const pages = [];
+  const fetchImpl = async (input) => {
+    const url = new URL(input);
+    const page = Number(url.searchParams.get("page"));
+    const per = Number(url.searchParams.get("pagination"));
+    pages.push(page);
+    const posts = contents.slice((page - 1) * per, page * per).map((content, index) => ({
+      item_hash: `item-${page}-${index}`,
+      hash: `item-${page}-${index}`,
+      address: content.publisherAddress ?? otherPublisher.address,
+      type: "relay-bootstrap-v2",
+      ref: "simple-todo-bootstrap",
+      time: content.updatedAt / 1000,
+      content,
+    }));
+    return new Response(JSON.stringify({ posts }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  return { fetch: fetchImpl, pages };
+}
+
+test("discovery reads on to a later page when the pages so far hold no record that passes", async () => {
+  const now = Date.now();
+  const foreign = (index) =>
+    attested({ host: `other-${index}.example.com`, updatedAt: now - 1_000 - index, signedBy: otherOwner, publishedBy: otherPublisher });
+  const contents = [
+    await foreign(0),
+    await foreign(1),
+    await foreign(2),
+    await foreign(3),
+    await attested({ host: "trusted.example.com", updatedAt: now - 60_000 }),
+  ];
+  const registry = pagedFetch(contents);
+  assert.deepEqual(
+    await discoverAlephBootstrapMultiaddrs({ fetch: registry.fetch, pagination: 2, trustedOwnerAddresses: owner.address }),
+    [addrOf("trusted.example.com")],
+  );
+  assert.deepEqual(registry.pages, [1, 2, 3]);
+
+  // With too few pages allowed, the record is not reached and nothing is returned.
+  const short = pagedFetch(contents);
+  assert.deepEqual(
+    await discoverAlephBootstrapMultiaddrs({ fetch: short.fetch, pagination: 2, maxPages: 2, trustedOwnerAddresses: owner.address }),
+    [],
+  );
+  assert.deepEqual(short.pages, [1, 2]);
+});
+
+test("the choice is made among the pages read: reading stops at the first page that yields a relay", async () => {
+  const now = Date.now();
+  const second = "relay:orbitdb-relay:orbitdb-relay:instance-2";
+  const contents = [
+    // page 1: a record of registration 1 that fails, and registration 2, which passes
+    walletSigned({ host: "newer.example.com", updatedAt: now - 1_000 }),
+    await attested({ host: "second.example.com", updatedAt: now - 2_000, peerId: OTHER_PEER, registrationId: second }),
+    // page 2: the older record of registration 1 that passes
+    await attested({ host: "older.example.com", updatedAt: now - 60_000 }),
+  ];
+  const stopped = pagedFetch(contents);
+  assert.deepEqual(
+    await discoverAlephBootstrapMultiaddrs({ fetch: stopped.fetch, pagination: 2, requireDualKeyAttestation: true }),
+    [addrOf("second.example.com", OTHER_PEER)],
+  );
+  assert.deepEqual(stopped.pages, [1]);
+
+  // Read as one page, both registrations are found.
+  const whole = pagedFetch(contents);
+  assert.deepEqual(
+    await discoverAlephBootstrapMultiaddrs({ fetch: whole.fetch, pagination: 50, requireDualKeyAttestation: true }),
+    [addrOf("second.example.com", OTHER_PEER), addrOf("older.example.com")],
+  );
 });
