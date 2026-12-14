@@ -1368,6 +1368,8 @@ test("discoverAlephBootstrapMultiaddrs can be scoped to one registration", async
 const REGISTRY_PEER_ID = "12D3KooWRegistry";
 const REGISTRY_ADDR = `/dns4/relay-registry.example.com/tcp/443/tls/ws/p2p/${REGISTRY_PEER_ID}`;
 const REGISTRY_ID = "relay:orbitdb-relay:registry";
+// As a guest registers: the id ends in the instance its authorization names.
+const GUEST_REGISTRY_ID = `${REGISTRY_ID}:${"ab".repeat(32)}`;
 const registryOwner = privateKeyToAccount(
   "0x8888888888888888888888888888888888888888888888888888888888888888",
 );
@@ -1466,7 +1468,7 @@ async function guestSignedRegistration({ version = null, updatedAt = Date.now() 
     ownerAddress: registryOwner.address,
     publisherAddress: registryPublisher.address,
     peerId: REGISTRY_PEER_ID,
-    registrationId: REGISTRY_ID,
+    registrationId: GUEST_REGISTRY_ID,
     profile: "orbitdb-relay",
     instanceItemHash: "ab".repeat(32),
     issuedAt: updatedAt - 60_000,
@@ -1474,7 +1476,7 @@ async function guestSignedRegistration({ version = null, updatedAt = Date.now() 
   const proofPayload = {
     peerId: REGISTRY_PEER_ID,
     multiaddrs: [REGISTRY_ADDR],
-    registrationId: REGISTRY_ID,
+    registrationId: GUEST_REGISTRY_ID,
     profile: "orbitdb-relay",
     version,
     updatedAt,
@@ -1483,7 +1485,7 @@ async function guestSignedRegistration({ version = null, updatedAt = Date.now() 
     peerId: REGISTRY_PEER_ID,
     multiaddrs: [REGISTRY_ADDR],
     browserMultiaddrs: null,
-    registrationId: REGISTRY_ID,
+    registrationId: GUEST_REGISTRY_ID,
     profile: "orbitdb-relay",
     version,
     ownerAddress: registryOwner.address,
@@ -1614,7 +1616,7 @@ test("an owner authorization signed in the guest, nulls and all, verifies after 
     ownerAddress: registryOwner.address,
     publisherAddress: registryPublisher.address,
     peerId: REGISTRY_PEER_ID,
-    registrationId: REGISTRY_ID,
+    registrationId: GUEST_REGISTRY_ID,
     profile: "orbitdb-relay",
     version: null,
     instanceItemHash: null,

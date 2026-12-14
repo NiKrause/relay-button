@@ -1192,6 +1192,17 @@ export async function verifyRelayBootstrapProof(
 }
 
 /**
+ * The instance a registration id names: its last part, when that is an item
+ * hash (`relay:<profile>:<name>:<64 hex digits>`), in lower case.
+ */
+function registrationInstanceItemHash(
+  registrationId: string | null | undefined,
+): string | null {
+  const last = (registrationId ?? "").split(":").filter(Boolean).at(-1) ?? "";
+  return /^[0-9a-fA-F]{64}$/.test(last) ? last.toLowerCase() : null;
+}
+
+/**
  * Verify a dual-key record: the owner authorization, the relay proof, and
  * that both describe this content. With `trustedOwnerAddresses`, the address
  * recovered from the authorization signature must also be one of them.
@@ -1264,6 +1275,37 @@ export async function verifyRelayBootstrapDualKeyContent(
     errors.push(
       "Owner authorization peer ID does not match the bootstrap content peer ID.",
     );
+  }
+
+  // An authorization is for the registration it names. Whatever of
+  // registration, profile and instance it carries has to be that of this
+  // content; one that carries none of them is for the publisher and peer ID
+  // alone, as before. The version is not compared: a relay keeps its
+  // authorization across upgrades.
+  const authorized = content.authorization?.payload;
+  if (authorized) {
+    if (
+      authorized.registrationId != null &&
+      authorized.registrationId !== content.registrationId
+    ) {
+      errors.push(
+        "Owner authorization registrationId does not match the bootstrap content.",
+      );
+    }
+    if (authorized.profile != null && authorized.profile !== content.profile) {
+      errors.push(
+        "Owner authorization profile does not match the bootstrap content.",
+      );
+    }
+    if (
+      authorized.instanceItemHash != null &&
+      authorized.instanceItemHash.toLowerCase() !==
+        registrationInstanceItemHash(content.registrationId)
+    ) {
+      errors.push(
+        "Owner authorization instanceItemHash does not match the registration of the bootstrap content.",
+      );
+    }
   }
 
   const proofPayload = content.relayProof?.payload;

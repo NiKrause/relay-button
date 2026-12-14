@@ -469,3 +469,129 @@ test("the default cache of cached discovery carries the trusted owners", async (
     else Object.defineProperty(globalThis, "localStorage", { value: original, configurable: true });
   }
 });
+
+// An owner authorization is for the registration it names.
+
+const INSTANCE = "cd".repeat(32);
+const OTHER_INSTANCE = "ef".repeat(32);
+
+/** A record whose authorization payload is given field by field, validly signed. */
+async function authorizedFor({ content: contentFields = {}, authorization: authorizationFields = {} }) {
+  const updatedAt = Date.now();
+  const peerId = PEER;
+  const addr = addrOf("relay.example.com");
+  const content = {
+    peerId,
+    multiaddrs: [addr],
+    registrationId: `relay:orbitdb-relay:orbitdb-relay:${INSTANCE}`,
+    profile: "orbitdb-relay",
+    version: null,
+    ownerAddress: owner.address,
+    publisherAddress: publisher.address,
+    updatedAt,
+    ...contentFields,
+  };
+  const authorizationPayload = {
+    ownerAddress: owner.address,
+    publisherAddress: publisher.address,
+    peerId,
+    registrationId: content.registrationId,
+    profile: content.profile,
+    version: null,
+    instanceItemHash: INSTANCE,
+    issuedAt: updatedAt - 60_000,
+    expiresAt: null,
+    ...authorizationFields,
+  };
+  const proofPayload = {
+    peerId,
+    multiaddrs: [addr],
+    registrationId: content.registrationId,
+    profile: content.profile,
+    version: content.version,
+    updatedAt,
+  };
+  const record = {
+    ...content,
+    authorization: {
+      scheme: "personal_sign",
+      payload: authorizationPayload,
+      signature: await owner.signMessage({ message: JSON.stringify(authorizationPayload) }),
+    },
+    relayProof: {
+      scheme: "personal_sign",
+      payload: proofPayload,
+      signature: await publisher.signMessage({ message: JSON.stringify(proofPayload) }),
+    },
+  };
+  const [post] = await fetchAlephBootstrapPosts({ fetch: registryFetch([record]).fetch });
+  return verifyRelayBootstrapDualKeyContent(post.content, { trustedOwnerAddresses: owner.address });
+}
+
+test("an authorization for this registration, profile and instance verifies", async () => {
+  assert.deepEqual(await authorizedFor({}), { ok: true, errors: [] });
+  // Upper and lower case of the instance hash are one value.
+  assert.equal((await authorizedFor({ authorization: { instanceItemHash: INSTANCE.toUpperCase() } })).ok, true);
+  // The version is not part of what an authorization is for.
+  assert.equal((await authorizedFor({ content: { version: "1.2.3" }, authorization: { version: "1.0.0" } })).ok, true);
+});
+
+test("an authorization that names no registration, profile or instance is for the publisher and peer alone", async () => {
+  const bare = { registrationId: null, profile: null, instanceItemHash: null };
+  assert.deepEqual(await authorizedFor({ authorization: bare }), { ok: true, errors: [] });
+  assert.equal((await authorizedFor({ content: { registrationId: "relay:orbitdb-relay:other" }, authorization: bare })).ok, true);
+});
+
+test("an authorization given for one registration is not accepted under another", async () => {
+  const result = await authorizedFor({
+    content: { registrationId: `relay:orbitdb-relay:orbitdb-relay:${OTHER_INSTANCE}` },
+    authorization: { registrationId: `relay:orbitdb-relay:orbitdb-relay:${INSTANCE}`, instanceItemHash: null },
+  });
+  assert.deepEqual(result, {
+    ok: false,
+    errors: ["Owner authorization registrationId does not match the bootstrap content."],
+  });
+});
+
+test("an authorization given for one profile is not accepted under another", async () => {
+  const result = await authorizedFor({
+    content: { profile: "uc-go-peer" },
+    authorization: { profile: "orbitdb-relay" },
+  });
+  assert.deepEqual(result, {
+    ok: false,
+    errors: ["Owner authorization profile does not match the bootstrap content."],
+  });
+});
+
+test("an authorization given for one instance is not accepted for another", async () => {
+  const mismatch = "Owner authorization instanceItemHash does not match the registration of the bootstrap content.";
+  // The registration id is left out of the authorization, the instance is not.
+  const other = await authorizedFor({
+    content: { registrationId: `relay:orbitdb-relay:orbitdb-relay:${OTHER_INSTANCE}` },
+    authorization: { registrationId: null },
+  });
+  assert.deepEqual(other, { ok: false, errors: [mismatch] });
+  // A registration id that names no instance cannot be the one the authorization is for.
+  const none = await authorizedFor({
+    content: { registrationId: "relay:orbitdb-relay:orbitdb-relay" },
+    authorization: { registrationId: null },
+  });
+  assert.deepEqual(none, { ok: false, errors: [mismatch] });
+});
+
+test("discovery leaves out a record that carries an authorization given for another registration", async () => {
+  const now = Date.now();
+  const genuine = await attested({ host: "genuine.example.com", updatedAt: now - 60_000 });
+  // Another publisher's record under a second registration id, carrying the
+  // authorization the owner gave for the first.
+  const borrowed = await attested({
+    host: "borrowed.example.com",
+    updatedAt: now - 1_000,
+    registrationId: "relay:orbitdb-relay:orbitdb-relay:instance-2",
+  });
+  borrowed.authorization = genuine.authorization;
+  assert.deepEqual(await discover([borrowed, genuine], { trustedOwnerAddresses: owner.address }), [
+    addrOf("genuine.example.com"),
+  ]);
+});
