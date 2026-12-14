@@ -306,9 +306,14 @@ Important caveat:
 
 Current implementation detail:
 
-- when a bootstrap record includes `registrationId`, discovery collapses to the
-  newest fresh record for that relay identity
-- otherwise discovery falls back to the newest fresh record per sender address
+- discovery checks first and chooses afterwards: of the fresh records that
+  carry one `registrationId`, it takes the newest that is in the requested
+  scope (`profile`, `registrationId`) and passes the trust checks the caller
+  asked for
+- a newer record that fails a check therefore does not stand in for an older
+  one that passes; the older one is taken
+- records without a `registrationId` are grouped per sender address and chosen
+  the same way
 - invalid dual-key records are ignored during discovery
 - wallet-signed v2 records are accepted by default
 
@@ -330,6 +335,10 @@ Discovery can be tightened further with:
 - `requireDualKeyAttestation: true`
   This rejects wallet-signed records and only accepts dual-key-attested
   relay registrations.
+- `trustedOwnerAddresses: '0x…'` (one address or a list)
+  This names the owner or owners the reader trusts. A record then counts only
+  when its dual-key attestation verifies and the address recovered from the
+  signature of its owner authorization is one of them.
 
 Example:
 
@@ -341,6 +350,39 @@ const list = await discoverAlephBootstrapMultiaddrs({
 })
 ```
 
+### Naming the owner a reader trusts
+
+```ts
+const list = await discoverAlephBootstrapMultiaddrs({
+  profile: 'orbitdb-relay',
+  trustedOwnerAddresses: ['0xYourOwnerAddress'],
+})
+```
+
+How `trustedOwnerAddresses` behaves:
+
+- the owner is the address recovered from the signature of the owner
+  authorization; the `ownerAddress` fields of a record say who the owner is
+  meant to be and do not make a record count on their own
+- naming owners requires the attestation and its verification, whatever
+  `requireDualKeyAttestation` and `verifyDualKeyAttestation` are set to
+- addresses are compared without regard to letter case
+- leaving the option out accepts every owner; an empty list accepts none
+- an entry that is not an EVM address throws, so a mistyped address is seen
+  on the first call
+- combined with the order above: when a trusted owner's record and newer
+  records of the same registration from elsewhere are both listed, the trusted
+  owner's record is the one taken
+
+The same option is on `discoverAlephBootstrapRecords`,
+`discoverAlephBootstrapMultiaddrsCached`, `alephBootstrapDiscovery`,
+`createAlephRelayCache` and, for a single record,
+`verifyRelayBootstrapDualKeyContent(content, { trustedOwnerAddresses })`.
+Remembered records go through the same checks when they are loaded: cached
+discovery applies `requireDualKeyAttestation`, `verifyDualKeyAttestation` and
+`trustedOwnerAddresses` to what the cache returns before any address is handed
+out, including for a cache the caller made itself.
+
 ### Dual-Key Helpers
 
 The package now also exposes low-level helpers for dual-key record creation and
@@ -351,6 +393,10 @@ verification:
 - `verifyRelayBootstrapAuthorization(...)`
 - `verifyRelayBootstrapProof(...)`
 - `verifyRelayBootstrapDualKeyContent(...)`
+- `recoverRelayBootstrapOwnerAddress(...)`: the address that signed an owner
+  authorization
+- `selectTrustedRelayBootstrapPosts(...)`: the choice discovery makes, for
+  records a caller fetched itself
 - `relayBootstrapTrustMode(...)`
 
 ## Validation

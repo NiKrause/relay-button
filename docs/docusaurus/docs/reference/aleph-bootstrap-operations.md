@@ -225,8 +225,10 @@ What is implemented today:
   responsibility
 - the Playwright lifecycle fixture can verify the exact guest registration
   hash on both supported Aleph API replicas after VM cleanup
-- consumer-side discovery already collapses to the newest fresh record per
-  relay identity
+- consumer-side discovery takes, per relay identity, the newest fresh record
+  that passes the checks the reader asked for
+- a reader can name the owner address it trusts (`trustedOwnerAddresses`);
+  only a record whose owner authorization that owner signed is then chosen
 - consumer-side discovery treats registrations older than 24 hours as stale;
   both relay reference images refresh immediately after configuration and then
   every six hours with up to 15 minutes of randomized delay
@@ -283,6 +285,7 @@ where it lives, so the reasoning survives without reading as pending work.
 | Deploy-time publish, newest-per-relay discovery, multi-page reads | `packages/aleph-bootstrap/src/index.ts` |
 | Dual-key proofs: owner key authorizes the relay key | `signRelayBootstrapAuthorization`, `packages/core/src/bootstrap-registration.ts` |
 | Read-side verification of those proofs | `verifyDualKeyAttestation`, `packages/aleph-bootstrap/src/index.ts` |
+| Readers check before they choose, and can name the owner they trust | `selectTrustedRelayBootstrapPosts`, `trustedOwnerAddresses`, `packages/aleph-bootstrap/src/index.ts` |
 | Heartbeat refresh from inside the relay VM | `uc-go-peer-bootstrap-refresh.service` and its timer |
 | Forgetting older self-owned records on refresh | `registrationId`-keyed `FORGET` in the deploy path |
 | Consumer query semantics: newest per identity, freshness window, no private multiaddrs | `packages/aleph-bootstrap/src/index.ts` |

@@ -124,6 +124,19 @@ export interface DiscoverAlephBootstrapOptions {
   requireDualKeyAttestation?: boolean;
   verifyDualKeyAttestation?: boolean;
   /**
+   * The owner address or addresses the caller trusts. A registration then
+   * counts only when its dual-key attestation verifies and the address
+   * recovered from the signature of its owner authorization is one of these.
+   * The `ownerAddress` field alone does not make a record count.
+   *
+   * Naming owners requires the attestation and its verification, whatever
+   * `requireDualKeyAttestation` and `verifyDualKeyAttestation` say. Addresses
+   * are compared without regard to letter case. Leave the option out to
+   * accept every owner; an empty list accepts none. An entry that is not an
+   * EVM address throws.
+   */
+  trustedOwnerAddresses?: string | readonly string[];
+  /**
    * Restrict discovery to registrations published under this relay profile
    * (e.g. `"orbitdb-relay"`). Multiple relay implementations register in the
    * same Aleph channel; without this scope a consumer would pick up relays it
@@ -936,6 +949,47 @@ export async function signRelayBootstrapProof(args: {
   };
 }
 
+/**
+ * The trusted owners as a set of lower-case addresses, or `null` when the
+ * caller named none. An empty set is a list that trusts nobody.
+ */
+function normalizeTrustedOwnerAddresses(
+  value: string | readonly string[] | null | undefined,
+): Set<string> | null {
+  if (value == null) return null;
+  const owners = new Set<string>();
+  for (const entry of typeof value === "string" ? [value] : value) {
+    const address = typeof entry === "string" ? normalizeAddress(entry) : "";
+    if (!/^0x[0-9a-f]{40}$/.test(address)) {
+      throw new TypeError(
+        `trustedOwnerAddresses: not an EVM address: ${JSON.stringify(entry)}`,
+      );
+    }
+    owners.add(address);
+  }
+  return owners;
+}
+
+/**
+ * The address that signed an owner authorization, recovered from its
+ * signature, or `null` when there is none to recover. This is who the owner
+ * is; the `ownerAddress` fields only say who it is meant to be.
+ */
+export async function recoverRelayBootstrapOwnerAddress(
+  authorization: RelayBootstrapAuthorizationRecord | null | undefined,
+): Promise<string | null> {
+  if (!authorization) return null;
+  if (authorization.scheme !== RELAY_BOOTSTRAP_SIGNATURE_SCHEME) return null;
+  try {
+    return await recoverAddressForSignature(
+      serializeOwnerAuthorizationPayload(authorization.payload),
+      authorization.signature,
+    );
+  } catch {
+    return null;
+  }
+}
+
 export async function verifyRelayBootstrapAuthorization(
   authorization: RelayBootstrapAuthorizationRecord | null | undefined,
   options: { now?: number } = {},
@@ -1032,14 +1086,32 @@ export async function verifyRelayBootstrapProof(
   return { ok: errors.length === 0, errors };
 }
 
+/**
+ * Verify a dual-key record: the owner authorization, the relay proof, and
+ * that both describe this content. With `trustedOwnerAddresses`, the address
+ * recovered from the authorization signature must also be one of them.
+ */
 export async function verifyRelayBootstrapDualKeyContent(
   content: RelayBootstrapContent | null | undefined,
-  options: { now?: number } = {},
+  options: {
+    now?: number;
+    trustedOwnerAddresses?: string | readonly string[];
+  } = {},
 ): Promise<RelayBootstrapVerificationResult> {
   const errors: string[] = [];
+  const trustedOwners = normalizeTrustedOwnerAddresses(
+    options.trustedOwnerAddresses,
+  );
   if (!content) {
     errors.push("Missing relay bootstrap content.");
     return { ok: false, errors };
+  }
+
+  if (trustedOwners) {
+    const owner = await recoverRelayBootstrapOwnerAddress(content.authorization);
+    if (!owner || !trustedOwners.has(normalizeAddress(owner))) {
+      errors.push("Owner authorization is not signed by a trusted owner.");
+    }
   }
 
   const authorization = await verifyRelayBootstrapAuthorization(
@@ -1262,6 +1334,12 @@ function relayBootstrapRecordIdentity(
   return content.peerId ? `peer:${content.peerId}` : null;
 }
 
+/**
+ * The newest current record of each registration, unchecked: what the channel
+ * says now, for a dashboard or for a publisher looking at its own records.
+ * Discovery does not choose this way; see
+ * {@link selectTrustedRelayBootstrapPosts}.
+ */
 export function selectCurrentRelayBootstrapPosts(
   posts: readonly RelayBootstrapPostRecord[],
   options: Pick<DiscoverAlephBootstrapOptions, "maxAgeMs" | "onUnsupportedPost"> & {
@@ -1354,47 +1432,123 @@ export function filterRelayBootstrapPostsByRegistration(
   });
 }
 
+type RelayBootstrapTrustOptions = Pick<
+  DiscoverAlephBootstrapOptions,
+  | "requireDualKeyAttestation"
+  | "verifyDualKeyAttestation"
+  | "trustedOwnerAddresses"
+>;
+
+/**
+ * The trust checks a caller asked for, as one test of a single record.
+ * Naming trusted owners requires the attestation and its verification.
+ */
+function relayBootstrapTrustCheck(
+  options: RelayBootstrapTrustOptions = {},
+): (post: RelayBootstrapPostRecord) => Promise<boolean> {
+  const trustedOwners = normalizeTrustedOwnerAddresses(
+    options.trustedOwnerAddresses,
+  );
+  const requireDualKeyAttestation =
+    trustedOwners != null || (options.requireDualKeyAttestation ?? false);
+  const verifyDualKeyAttestation =
+    trustedOwners != null || (options.verifyDualKeyAttestation ?? true);
+  const trustedOwnerAddresses = trustedOwners ? [...trustedOwners] : undefined;
+
+  return async (post) => {
+    const content = post.content;
+    if (!content) return false;
+    if (relayBootstrapTrustMode(content) === "wallet-signed") {
+      return !requireDualKeyAttestation;
+    }
+    if (!verifyDualKeyAttestation) return true;
+    const verification = await verifyRelayBootstrapDualKeyContent(content, {
+      trustedOwnerAddresses,
+    });
+    return verification.ok;
+  };
+}
+
 async function filterTrustedRelayBootstrapPosts(
   posts: readonly RelayBootstrapPostRecord[],
-  options: Pick<
-    DiscoverAlephBootstrapOptions,
-    "requireDualKeyAttestation" | "verifyDualKeyAttestation"
-  > = {},
+  options: RelayBootstrapTrustOptions = {},
 ): Promise<RelayBootstrapPostRecord[]> {
-  const requireDualKeyAttestation = options.requireDualKeyAttestation ?? false;
-  const verifyDualKeyAttestation = options.verifyDualKeyAttestation ?? true;
+  const passes = relayBootstrapTrustCheck(options);
   const trusted: RelayBootstrapPostRecord[] = [];
-
   for (const post of posts) {
-    const content = post.content;
-    if (!content) continue;
-
-    const trustMode = relayBootstrapTrustMode(content);
-    if (trustMode === "wallet-signed") {
-      if (!requireDualKeyAttestation) {
-        trusted.push(post);
-      }
-      continue;
-    }
-
-    if (!verifyDualKeyAttestation) {
-      trusted.push(post);
-      continue;
-    }
-
-    const verification = await verifyRelayBootstrapDualKeyContent(content);
-    if (verification.ok) {
-      trusted.push(post);
-    }
+    if (await passes(post)) trusted.push(post);
   }
-
   return trusted;
 }
 
 /**
+ * Check first, then choose: of the current records of each registration, the
+ * newest one that is in scope (profile, registration) and passes the trust
+ * checks the caller asked for. A newer record that fails a check does not
+ * stand in for an older one that passes.
+ *
+ * Records are checked newest first and the first that passes is taken, so a
+ * registration whose newest record passes costs one verification.
+ */
+export async function selectTrustedRelayBootstrapPosts(
+  posts: readonly RelayBootstrapPostRecord[],
+  options: Pick<
+    DiscoverAlephBootstrapOptions,
+    | "maxAgeMs"
+    | "profile"
+    | "registrationId"
+    | "requireDualKeyAttestation"
+    | "verifyDualKeyAttestation"
+    | "trustedOwnerAddresses"
+    | "onUnsupportedPost"
+  > & { now?: number } = {},
+): Promise<RelayBootstrapPostRecord[]> {
+  const maxAgeMs = options.maxAgeMs ?? DEFAULT_BOOTSTRAP_MAX_AGE_MS;
+  const now = options.now ?? Date.now();
+  const passes = relayBootstrapTrustCheck(options);
+
+  const current = usableRelayBootstrapPosts(
+    posts,
+    options.onUnsupportedPost,
+  ).filter(
+    (post) => post.content != null && now - post.content.updatedAt <= maxAgeMs,
+  );
+  const inScope = filterRelayBootstrapPostsByRegistration(
+    filterRelayBootstrapPostsByProfile(current, options.profile),
+    options.registrationId,
+  );
+
+  const byIdentity = new Map<string, RelayBootstrapPostRecord[]>();
+  for (const post of inScope) {
+    const identity = relayBootstrapRecordIdentity(post);
+    if (!identity) continue;
+    const records = byIdentity.get(identity);
+    if (records) records.push(post);
+    else byIdentity.set(identity, [post]);
+  }
+
+  const selected: RelayBootstrapPostRecord[] = [];
+  for (const records of byIdentity.values()) {
+    records.sort((left, right) => compareRelayBootstrapPostRecency(right, left));
+    for (const post of records) {
+      if (await passes(post)) {
+        selected.push(post);
+        break;
+      }
+    }
+  }
+
+  return selected.sort((left, right) =>
+    compareRelayBootstrapPostRecency(right, left),
+  );
+}
+
+/**
  * The registrations discovery trusts: current, in scope (profile, registration)
- * and verified. The records keep their signatures, so a cache can store them and
- * verify them again later without asking Aleph.
+ * and verified, one per registration: the newest that passes those checks
+ * ({@link selectTrustedRelayBootstrapPosts}). The records keep their
+ * signatures, so a cache can store them and verify them again later without
+ * asking Aleph.
  */
 export async function discoverAlephBootstrapRecords(
   options: DiscoverAlephBootstrapOptions = {},
@@ -1414,18 +1568,13 @@ export async function discoverAlephBootstrapRecords(
     });
     collectedPosts.push(...pagePosts);
 
-    const selectedPosts = filterRelayBootstrapPostsByRegistration(
-      filterRelayBootstrapPostsByProfile(
-        selectCurrentRelayBootstrapPosts(collectedPosts, {
-          maxAgeMs: options.maxAgeMs,
-        }),
-        options.profile,
-      ),
-      options.registrationId,
-    );
-    const trustedPosts = await filterTrustedRelayBootstrapPosts(selectedPosts, {
+    const trustedPosts = await selectTrustedRelayBootstrapPosts(collectedPosts, {
+      maxAgeMs: options.maxAgeMs,
+      profile: options.profile,
+      registrationId: options.registrationId,
       requireDualKeyAttestation: options.requireDualKeyAttestation,
       verifyDualKeyAttestation: options.verifyDualKeyAttestation,
+      trustedOwnerAddresses: options.trustedOwnerAddresses,
     });
     const addrs = relayBootstrapPostsToMultiaddrs(
       trustedPosts,
@@ -1527,12 +1676,19 @@ export interface AlephRelayCacheOptions {
   maxFailures?: number;
   /** Verify dual-key records again on load. Default true. */
   verifyDualKeyAttestation?: boolean;
+  /** Load dual-key records only. Default false. */
+  requireDualKeyAttestation?: boolean;
+  /**
+   * Load only records whose owner authorization is signed by one of these
+   * addresses; see {@link DiscoverAlephBootstrapOptions.trustedOwnerAddresses}.
+   */
+  trustedOwnerAddresses?: string | readonly string[];
   now?: () => number;
 }
 
 export interface AlephRelayCache {
   readonly key: string;
-  /** The remembered records that are still current, not failing, and verify again. */
+  /** The remembered records that are still current, not failing, and pass the cache's trust checks again. */
   load(): Promise<RelayBootstrapPostRecord[]>;
   /** When the records were last saved, or null when nothing is stored. */
   savedAt(): Promise<number | null>;
@@ -1618,7 +1774,9 @@ function relayPeerId(record: RelayBootstrapPostRecord): string | null {
  * the cache stores are the signed records, and dual-key records are verified
  * again on every load, so an entry edited in storage is not dialled. A
  * wallet-signed record cannot be checked offline (Aleph checked the sender);
- * it is as trustworthy as the origin's storage.
+ * it is as trustworthy as the origin's storage. With
+ * `requireDualKeyAttestation` or `trustedOwnerAddresses`, the remembered
+ * records go through the same checks as records read from Aleph.
  *
  * The cache never throws for storage trouble: a full, blocked or corrupt store
  * reads as empty and refuses writes silently. It is an optimisation, never a
@@ -1630,6 +1788,13 @@ export function createAlephRelayCache(options: AlephRelayCacheOptions = {}): Ale
   const maxAgeMs = options.maxAgeMs ?? DEFAULT_BOOTSTRAP_MAX_AGE_MS;
   const maxFailures = options.maxFailures ?? DEFAULT_RELAY_CACHE_MAX_FAILURES;
   const now = options.now ?? Date.now;
+  const trust: RelayBootstrapTrustOptions = {
+    requireDualKeyAttestation: options.requireDualKeyAttestation,
+    verifyDualKeyAttestation: options.verifyDualKeyAttestation ?? true,
+    trustedOwnerAddresses: options.trustedOwnerAddresses,
+  };
+  // A list that cannot be read is reported when the cache is made, not on load.
+  normalizeTrustedOwnerAddresses(trust.trustedOwnerAddresses);
 
   async function read(): Promise<StoredRelayCache | null> {
     try {
@@ -1677,9 +1842,7 @@ export function createAlephRelayCache(options: AlephRelayCacheOptions = {}): Ale
         if (now() - content.updatedAt > maxAgeMs) return false;
         return (stored.failures[content.peerId] ?? 0) < maxFailures;
       });
-      return filterTrustedRelayBootstrapPosts(current, {
-        verifyDualKeyAttestation: options.verifyDualKeyAttestation ?? true,
-      });
+      return filterTrustedRelayBootstrapPosts(current, trust);
     },
     async savedAt() {
       return (await read())?.savedAt ?? null;
@@ -1758,7 +1921,14 @@ function cachedRecordsToMultiaddrs(
 function cacheFor(options: DiscoverAlephBootstrapCachedOptions): AlephRelayCache {
   return (
     options.cache ??
-    createAlephRelayCache({ key: relayCacheKey(options), maxAgeMs: options.maxAgeMs, now: options.now })
+    createAlephRelayCache({
+      key: relayCacheKey(options),
+      maxAgeMs: options.maxAgeMs,
+      requireDualKeyAttestation: options.requireDualKeyAttestation,
+      verifyDualKeyAttestation: options.verifyDualKeyAttestation,
+      trustedOwnerAddresses: options.trustedOwnerAddresses,
+      now: options.now,
+    })
   );
 }
 
@@ -1794,7 +1964,13 @@ export async function discoverAlephBootstrapMultiaddrsCached(
 ): Promise<CachedDiscoveryResult> {
   const cache = cacheFor(options);
   const now = options.now ?? Date.now;
-  const addrs = cachedRecordsToMultiaddrs(await cache.load(), options);
+  // Whatever cache the caller passed, its records go through the checks this
+  // call asks for before any of them is dialled.
+  const remembered = await filterTrustedRelayBootstrapPosts(
+    await cache.load(),
+    options,
+  );
+  const addrs = cachedRecordsToMultiaddrs(remembered, options);
   const savedAt = await cache.savedAt();
   const stale =
     addrs.length === 0 ||

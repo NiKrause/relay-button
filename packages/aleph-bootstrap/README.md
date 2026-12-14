@@ -29,6 +29,8 @@ It is designed for two complementary jobs:
 - `verifyRelayBootstrapAuthorization(record)`
 - `verifyRelayBootstrapProof(record, options?)`
 - `verifyRelayBootstrapDualKeyContent(content, options?)`
+- `recoverRelayBootstrapOwnerAddress(authorization)`
+- `selectTrustedRelayBootstrapPosts(posts, options?)`
 - `relayBootstrapTrustMode(content)`
 
 ## Default Aleph convention
@@ -54,6 +56,9 @@ By default, discovery will:
 - accept wallet-signed v2 posts
 - verify dual-key records when they are present
 - ignore malformed or invalid dual-key records
+- check first and choose afterwards: of the records of one registration, take
+  the newest that passes the checks the caller asked for, so a newer record
+  that fails a check does not stand in for an older one that passes
 
 ## Scoping discovery
 
@@ -103,6 +108,21 @@ const list = await discoverAlephBootstrapMultiaddrs({
   requireDualKeyAttestation: true,
 })
 ```
+
+A reader can also name the owner it trusts:
+
+```ts
+const list = await discoverAlephBootstrapMultiaddrs({
+  trustedOwnerAddresses: ['0xYourOwnerAddress'],
+})
+```
+
+A record then counts only when its dual-key attestation verifies and the
+address recovered from the signature of its owner authorization is one of the
+named ones; the `ownerAddress` field alone does not make a record count. Naming
+owners requires the attestation. Addresses are compared without regard to
+letter case, an empty list accepts none, and an entry that is not an EVM
+address throws.
 
 ## Remembering relays between starts
 
@@ -165,6 +185,9 @@ What is stored, and how far it is trusted:
 - on every load each record is verified again like a fresh one
   (`verifyDualKeyAttestation`, default on) and dropped when it is older than
   `maxAgeMs` (default 24 h): an address edited in storage is not dialled;
+- `requireDualKeyAttestation` and `trustedOwnerAddresses` apply to remembered
+  records as they do to records read from Aleph, also when the cache was made
+  by the caller and filled by an earlier start without them;
 - a refresh that fails or finds nothing leaves the cache as it was, and a
   storage that throws reads as empty.
 
