@@ -19,6 +19,8 @@ confirms it.
 - `keepPrevious`, `releasePrevious`, `forgettable`, `forgetQueued`,
   `fallbackPatch`: the previous image as the way back until a new one started
   well.
+- `runBuildExclusively`, `cleanUpLeftBuild`, `noteOf`: one build per owner at
+  a time across windows, and forgetting only a builder whose window is gone.
 - `builderVolumesToForget`: the guard for forgetting a builder's volumes.
 - Limits: `MAX_PLAIN_BYTES` (992 MiB), `MAX_SEALED_BYTES` (1 GiB),
   `PIECE_BYTES`, `RUN_BYTES`, `LANES`, `RUN_TRIES`, `UPLOAD_HOSTS`.

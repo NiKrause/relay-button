@@ -93,7 +93,7 @@ const built = await buildOnFreshBuilder({
   channel: 'my-app', // the Aleph channel of the messages
   builder, // the pinned publication: program, crn, measurements, policy, plain
   opener: (running) => attestedOpener(running, loadAttest),
-  onStarted: (vprogram) => noteInProfile(vprogram), // forget it at the next opening if the window closes
+  onStarted: (vprogram) => noteInProfile({ vprogram, ...noteOf() }), // see "One build at a time"
   onForgotten: () => clearNote(),
   onProgress: ({ step, data }) => show(step, data)
 })
@@ -104,6 +104,35 @@ const built = await buildOnFreshBuilder({
 `attestGuest` from `@le-space/attest-wasm/ratls`, the loaded WASM, the attest
 relays the app uses, and a function that makes the transport for a route
 over them.
+
+## One build at a time
+
+The app notes the builder it started, so that a window closed during a build
+leaves nothing running. The note alone does not say whether that window is
+gone: an app that forgets the noted builder whenever it opens takes the builder
+away from a build in another tab. `@le-space/sealed-image/build-lock` holds a
+Web Lock while a window builds and tells the cases apart:
+
+```js
+import { cleanUpLeftBuild, noteOf, runBuildExclusively } from '@le-space/sealed-image/build-lock'
+
+const guard = {
+  name: app.address, // one build per owner
+  readNote: async () => (await readProfile()).builder, // as stored now, not as the page loaded it
+  cleanUp: async (note) => { await forget(note.vprogram); await clearNote() }
+}
+await cleanUpLeftBuild(guard) // when the app opens
+await runBuildExclusively(guard, () => buildOnFreshBuilder({ /* as above */ }))
+```
+
+| The note is from | The lock is | Then |
+| --- | --- | --- |
+| this browser | held | a window builds: nothing is touched, a second build is refused (`building-here`) |
+| this browser | free | its window is gone: the builder is forgotten at once |
+| another browser or device | not visible from here | left alone until it is 90 minutes old, longer than a build takes; until then a build is refused (`building-elsewhere`) |
+
+`noteOf()` adds the time and a random id of the browser, kept in its
+`localStorage`. Without Web Locks or storage every note is judged by its age.
 
 ## What the browser checks before anything is sent
 

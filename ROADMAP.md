@@ -1,5 +1,21 @@
 # Roadmap
 
+## 0.13.1 — a second window leaves a running build alone
+
+**`@le-space/sealed-image`: `build-lock`.** An app notes the builder it
+started and forgets it at its next opening, so that a closed window leaves
+nothing running. The note did not say whether the window was closed, so
+opening the app in a second tab during a build forgot the builder the first
+tab was working on, and that build failed.
+
+`runBuildExclusively` holds a Web Lock while a window builds and refuses a
+second build for the same owner (`BuildRunningError`, `building-here` or
+`building-elsewhere`). `cleanUpLeftBuild` forgets a noted builder only when
+its window is gone: at once in the same browser, after 90 minutes when the
+note comes from another browser or device. `noteOf` adds what both need to the
+note. The build functions are unchanged; an app has to wrap its build and its
+clean-up in these two.
+
 ## 0.13.0 — a registration lists TCP and QUIC for servers; readers check before they choose and can name the owner they trust
 
 **`@le-space/aleph-bootstrap`, `@le-space/rootfs` (`orbitdb-relay` guest):
