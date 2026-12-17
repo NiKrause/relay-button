@@ -11,11 +11,12 @@
 		"./derive": "./src/derive.mjs",
 		"./versions": "./src/versions.mjs",
 		"./forget-guard": "./src/forget-guard.mjs",
+		"./build-lock": "./src/build-lock.mjs",
 		"./package.json": "./package.json"
 	},
 	"files": ["src", "README.md"],
 	"scripts": {
-		"build": "node --check ./src/index.mjs && node --check ./src/build.mjs && node --check ./src/derive.mjs && node --check ./src/versions.mjs && node --check ./src/forget-guard.mjs",
+		"build": "node --check ./src/index.mjs && node --check ./src/build.mjs && node --check ./src/derive.mjs && node --check ./src/versions.mjs && node --check ./src/forget-guard.mjs && node --check ./src/build-lock.mjs",
 		"test": "node --test ./test/*.test.mjs"
 	},
 	"dependencies": {
