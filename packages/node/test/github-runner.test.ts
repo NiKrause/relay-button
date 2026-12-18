@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { DeployCapacityError } from "../src/deploy-executor.ts";
 import {
+  githubRunnerCapacityRefusal,
   githubRunnerDeployEnv,
   githubRunnerGuestFiles,
   githubRunnerLabels,
@@ -116,4 +118,23 @@ test("janitor sweeps finished and expired runners, never a booting one or a stra
 test("a just-in-time runner always carries self-hosted, Linux and X64", () => {
   assert.deepEqual(githubRunnerLabels(["aleph"]), ["self-hosted", "Linux", "X64", "aleph"]);
   assert.deepEqual(githubRunnerLabels(["Self-Hosted", "big"]), ["self-hosted", "Linux", "X64", "big"]);
+});
+
+test("a deploy every candidate refused for capacity ends on one line that names the size as flags", () => {
+  const options = parseGithubRunnerArgs(["up", "--repo", "o/r", "--rootfs", hash], {});
+  const size = { vcpus: options.vcpus, memoryMiB: options.memoryMiB, diskMiB: options.diskMiB };
+
+  assert.equal(
+    githubRunnerCapacityRefusal(new DeployCapacityError(size, ["NodeCity3", "DV5"]), options),
+    "no runner started: all 2 candidate CRNs (NodeCity3, DV5) had no room for --vcpus 2 --memory 4096 --disk 40960; ask for less with these flags.",
+  );
+  assert.equal(
+    githubRunnerCapacityRefusal(new DeployCapacityError(size, ["DV5"]), { vcpus: 1, memoryMiB: 2048, diskMiB: 20480 }),
+    "no runner started: the candidate CRN (DV5) had no room for --vcpus 1 --memory 2048 --disk 20480; ask for less with these flags.",
+  );
+  assert.doesNotMatch(githubRunnerCapacityRefusal(new DeployCapacityError(size, ["DV5"]), options) ?? "", /\n/);
+
+  // Any other failure keeps its own message.
+  assert.equal(githubRunnerCapacityRefusal(new Error("Deployment via DV5 was rejected"), options), null);
+  assert.equal(githubRunnerCapacityRefusal("insufficient_capacity", options), null);
 });

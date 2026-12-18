@@ -191,6 +191,12 @@ from billing for long.
 - **A runner never comes online.** `up` removes the VM again when this happens.
   To look inside a runner, start it with `--ssh-key <path>` and log in as
   `root`. The cleanup log is `/var/lib/github-runner/finish.log`.
+- **`up` ends with "had no room for --vcpus … --memory … --disk …".** Every
+  candidate node answered `insufficient_capacity` for that size. A node decides
+  this by its own admission and not by the free memory and disk it publishes,
+  so the launcher cannot pick around it. Start the runner with a smaller size.
+  On 2026-12-18 two nodes refused the default size, and one of them started
+  `--vcpus 1 --memory 2048 --disk 20480`.
 - **`deploy` fails with error 6.** The wallet lacks the day of runtime Aleph
   wants in reserve for every running VM; the rejection names
   `required_credits`. Top up, or start fewer runners at once. Check with

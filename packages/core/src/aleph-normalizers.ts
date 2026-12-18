@@ -1,5 +1,6 @@
 import type {
   InstanceExecution,
+  InstanceExecutionAllocation,
   MessageReference,
   MessageStatus
 } from '@le-space/shared-types'
@@ -13,11 +14,19 @@ type MessageEnvelope = {
   messages?: Array<{ type?: unknown }> | null
 }
 
+type CrnExecutionAllocationPayload = {
+  state?: unknown
+  attempts?: unknown
+  error?: { code?: unknown; message?: unknown } | null
+  next_retry_at?: unknown
+}
+
 type CrnExecutionV1Payload = {
   networking?: {
     ipv4?: unknown
     ipv6?: unknown
   } | null
+  allocation?: CrnExecutionAllocationPayload | null
 }
 
 type CrnExecutionV2Payload = {
@@ -59,6 +68,7 @@ type CrnExecutionV2Payload = {
     stopped_at?: unknown
   } | null
   running?: unknown
+  allocation?: CrnExecutionAllocationPayload | null
 }
 
 function asString(value: unknown): string | null {
@@ -203,11 +213,40 @@ export function extractProxyUrl(item: CrnExecutionV2Payload, networking: CrnExec
   return null
 }
 
+// The executions list is unauthenticated and written by the node's operator,
+// and these strings go into deploy logs and error messages: one line, bounded.
+// A line break followed by `::` would otherwise be read by GitHub Actions as a
+// workflow command.
+function asSingleLine(value: unknown, maxLength: number): string | null {
+  const text = asString(value)
+  if (!text) return null
+  const singleLine = text.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').trim()
+  return singleLine ? singleLine.slice(0, maxLength) : null
+}
+
+export function normalizeExecutionAllocation(value: unknown): InstanceExecutionAllocation | null {
+  if (!value || typeof value !== 'object') return null
+
+  const allocation = value as CrnExecutionAllocationPayload
+  const error = allocation.error && typeof allocation.error === 'object' ? allocation.error : null
+  return {
+    state: asSingleLine(allocation.state, 32),
+    attempts: asNumber(allocation.attempts),
+    error: error
+      ? { code: asSingleLine(error.code, 64), message: asSingleLine(error.message, 200) }
+      : null,
+    next_retry_at: asSingleLine(allocation.next_retry_at, 64)
+  }
+}
+
 export function normalizeExecution(
   item: CrnExecutionV1Payload | CrnExecutionV2Payload,
   crnUrl: string
 ): InstanceExecution {
   const networking = item.networking ?? null
+  // Read before the v1/v2 split: a VM the node could not start has an empty
+  // `networking` and so falls through to the v1 shape below.
+  const allocation = normalizeExecutionAllocation(item.allocation)
   const mappedPorts =
     networking && 'mapped_ports' in networking && networking.mapped_ports && typeof networking.mapped_ports === 'object'
       ? Object.fromEntries(
@@ -247,7 +286,8 @@ export function normalizeExecution(
             stopping_at: asString(v2Item.status.stopping_at),
             stopped_at: asString(v2Item.status.stopped_at)
           }
-        : null
+        : null,
+      allocation
     }
   }
 
@@ -258,6 +298,7 @@ export function normalizeExecution(
       ipv4: networking && 'ipv4' in networking ? asString(networking.ipv4) : null,
       ipv6: networking && 'ipv6' in networking ? asString(networking.ipv6) : null
     },
-    status: null
+    status: null,
+    allocation
   }
 }

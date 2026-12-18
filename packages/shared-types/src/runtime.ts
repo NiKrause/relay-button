@@ -108,18 +108,44 @@ export interface InstanceExecutionNetworking {
   mapped_ports?: Record<string, PortMapping>
 }
 
+/**
+ * What the node's agent reports about a VM the supervisor has not taken over
+ * yet: `allocation` in /v2/about/executions/list, aleph-vm 2.2.0 and later.
+ */
+export interface InstanceExecutionAllocation {
+  /** `planned`, `resolving`, `downloading` or `failed`. */
+  state: string | null
+  attempts?: number | null
+  error?: {
+    code: string | null
+    message: string | null
+  } | null
+  next_retry_at?: string | null
+}
+
 export interface InstanceExecution {
   crnUrl: string
   version: 'v1' | 'v2'
   running?: boolean
   networking: InstanceExecutionNetworking
   status?: InstanceExecutionStatus | null
+  allocation?: InstanceExecutionAllocation | null
 }
 
 export interface InstanceWebAccess {
   url?: string | null
   active?: boolean | null
   subdomain?: string | null
+}
+
+/** A start the node reports as failed, with the node's own code and sentence. */
+export interface RuntimeAllocationFailure {
+  code: string
+  message: string | null
+  attempts: number | null
+  nextRetryAt: string | null
+  /** True when no later attempt on this node does better, so polling it is pointless. */
+  final: boolean
 }
 
 export interface RuntimeDiagnostics {
@@ -131,6 +157,8 @@ export interface RuntimeDiagnostics {
   webAccessActive?: boolean | null
   mappedPortCount?: number
   proxyUrl?: string | null
+  /** Set with the state `allocation-failed`. */
+  allocationFailure?: RuntimeAllocationFailure | null
 }
 
 export interface InstanceRuntimeDetails {

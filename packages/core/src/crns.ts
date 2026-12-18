@@ -125,8 +125,30 @@ function hasCrnCapacity(crn: CrnRecord, spec: CrnCapacitySpec | null | undefined
   return cpuOk && memoryOk && diskOk
 }
 
+/**
+ * True when the list's poller reached the node: it then carries the node's
+ * aleph-vm version and a `system_usage` the node itself marked active.
+ *
+ * crns.json keeps every registered node, reached or not. `filter_inactive`
+ * drops only what the registry marked inactive, so on 2026-12-18 it still
+ * served 490 of 639 entries with `config_from_crn: false` and `version`,
+ * `qemu_support` and `system_usage` all null. Such an entry has a score and
+ * no evidence that the node answers. Records from the corechannel aggregate
+ * never report either field, so none of them counts as live here.
+ */
+export function crnReportedLive(crn: CrnRecord): boolean {
+  return Boolean(asString(crn.version)) && crn.system_usage?.active === true
+}
+
+// Nodes that reported live first, then by score. A score is the network's view
+// of the node over time; it stays high for a node that stopped answering, and
+// three such nodes were ranked first, second and fourth of five on 2026-12-18.
+// Without any live node (the aggregate) this is the plain score order.
 function scoreSortedCrns<TCrn extends CrnRecord>(crns: ReadonlyArray<TCrn>): TCrn[] {
   return [...crns].sort((left, right) => {
+    const liveDifference = Number(crnReportedLive(right)) - Number(crnReportedLive(left))
+    if (liveDifference !== 0) return liveDifference
+
     const rightScore = typeof right.score === 'number' ? right.score : Number(right.score ?? Number.NEGATIVE_INFINITY)
     const leftScore = typeof left.score === 'number' ? left.score : Number(left.score ?? Number.NEGATIVE_INFINITY)
     if (rightScore !== leftScore) return rightScore - leftScore
@@ -154,6 +176,13 @@ function shuffleTopPool<TCrn>(sorted: TCrn[], poolSize: number = TOP_CRN_POOL_SI
     ;[pool[i], pool[j]] = [pool[j], pool[i]]
   }
   return [...pool, ...sorted.slice(poolSize)]
+}
+
+// The shuffle must not lift a node that never reported over one that did, so
+// with fewer live nodes than the pool holds, only those are shuffled.
+function topPoolSize(sorted: ReadonlyArray<CrnRecord>): number {
+  const live = sorted.filter(crnReportedLive).length
+  return live > 0 ? Math.min(TOP_CRN_POOL_SIZE, live) : TOP_CRN_POOL_SIZE
 }
 
 export function filterDeployableCrns<TCrn extends CrnRecord>(
@@ -500,7 +529,7 @@ export async function rankCandidateCrns(
     excludedHashes: options.excludedHashes
   })
   if (!preferredCountryCode || sortedCrns.length === 0) {
-    return shuffleTopPool(sortedCrns)
+    return shuffleTopPool(sortedCrns, topPoolSize(sortedCrns))
   }
 
   const enrichedTopCrns = await enrichCrnsWithGeo(sortedCrns.slice(0, geoLimit), options)
@@ -508,7 +537,12 @@ export async function rankCandidateCrns(
   const mergedCrns = sortedCrns.map((crn) => mergedByHash.get(crn.hash) ?? crn)
   const originalIndex = new Map(mergedCrns.map((crn, index) => [crn.hash, index]))
 
+  // A country preference orders the nodes that reported live, and then the
+  // rest: a node in the right country that does not answer is no use.
   return [...mergedCrns].sort((left, right) => {
+    const liveDifference = Number(crnReportedLive(right)) - Number(crnReportedLive(left))
+    if (liveDifference !== 0) return liveDifference
+
     const leftPreferred = normalizeCountryCode(left.country_code) === preferredCountryCode ? 1 : 0
     const rightPreferred = normalizeCountryCode(right.country_code) === preferredCountryCode ? 1 : 0
     if (leftPreferred !== rightPreferred) {

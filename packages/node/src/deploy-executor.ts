@@ -3,6 +3,7 @@ import net from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import {
+  CAPACITY_ALLOCATION_FAILURE_CODE,
   cleanupFailedDeployment,
   configureUcanStore,
   configureOrbitdbRelaySetup,
@@ -482,6 +483,55 @@ interface DeployCleanupState {
   forget: ((itemHash: string, reason: string) => Promise<void>) | null;
 }
 
+export interface DeployVmSize {
+  vcpus: number;
+  memoryMiB: number;
+  diskMiB: number;
+}
+
+export function formatDeployVmSize(size: DeployVmSize): string {
+  return `${size.vcpus} vCPU, ${size.memoryMiB} MiB memory, ${size.diskMiB} MiB disk`;
+}
+
+/**
+ * Every candidate node answered `insufficient_capacity`. A node decides this
+ * on its own admission, not on the free memory and disk it publishes: on
+ * 2026-12-18 two nodes with over 40 GiB of memory and about 700 GiB of disk
+ * available refused 2 vCPU / 4096 MiB / 40960 MiB, and one of them took
+ * 1 vCPU / 2048 MiB / 20480 MiB. So the size that was asked for is the one
+ * thing the caller can change, and the message names it.
+ */
+export class DeployCapacityError extends Error {
+  override readonly name = "DeployCapacityError";
+  readonly size: DeployVmSize;
+  readonly crns: string[];
+
+  constructor(size: DeployVmSize, crns: string[]) {
+    super(
+      crns.length === 1
+        ? `${crns[0]} has no room for a VM of ${formatDeployVmSize(size)} (${CAPACITY_ALLOCATION_FAILURE_CODE}).`
+        : `None of the ${crns.length} candidate CRNs has room for a VM of ${formatDeployVmSize(size)} (${CAPACITY_ALLOCATION_FAILURE_CODE}): ${crns.join(", ")}.`,
+    );
+    this.size = size;
+    this.crns = crns;
+  }
+}
+
+type DeployRuntimeSnapshot = Awaited<ReturnType<typeof waitForVmRuntime>>;
+
+/** ` allocation=…` for the runtime log line; empty for a node that publishes no allocation block. */
+function allocationLogSuffix(
+  runtime: Pick<DeployRuntimeSnapshot, "execution" | "diagnostics">,
+): string {
+  const allocation = runtime.execution?.allocation;
+  if (!allocation?.state) return "";
+  const failure = runtime.diagnostics?.allocationFailure;
+  if (!failure) return ` allocation=${allocation.state}`;
+  return ` allocation=${allocation.state} code=${failure.code}${
+    failure.attempts != null ? ` attempts=${failure.attempts}` : ""
+  }${failure.message ? ` message="${failure.message}"` : ""}`;
+}
+
 export async function executeDeployPlan(
   plan: DeployPlan,
   dependencies: DeployExecutorDependencies = {},
@@ -644,6 +694,13 @@ async function runDeployPlan(
   }
 
   let lastError: Error | null = null;
+  const vmSize: DeployVmSize = {
+    vcpus: plan.vcpus,
+    memoryMiB: plan.memoryMiB,
+    diskMiB: plan.rootfsSizeMiB,
+  };
+  // The candidates whose node answered `insufficient_capacity`, by label.
+  const noRoom: string[] = [];
 
   for (const [candidateIndex, placement] of placementCandidates.entries()) {
     const candidateCrn = placement.crn;
@@ -936,7 +993,7 @@ async function runDeployPlan(
             runtimeAttempt.diagnostics?.state ?? "unknown"
           } host=${runtimeAttempt.hostIpv4 ?? "-"} mapped_ports=${
             Object.keys(runtimeAttempt.mappedPorts ?? {}).length
-          }`,
+          }${allocationLogSuffix(runtimeAttempt)}`,
         );
       },
     }).catch(() => null);
@@ -970,21 +1027,39 @@ async function runDeployPlan(
         };
 
     if (runtime?.diagnostics?.state !== "ready") {
+      // What the node itself said about the start, when it said anything:
+      // without it a full node reads as one that is merely slow.
+      const allocationFailure =
+        runtime?.diagnostics?.state === "allocation-failed"
+          ? (runtime.diagnostics.allocationFailure ?? null)
+          : null;
+      const nodeSaid = allocationFailure
+        ? `${allocationFailure.code}${allocationFailure.message ? ` (${allocationFailure.message})` : ""}`
+        : "";
       log(
-        `[deploy] processed deployment ${deployment.itemHash} never exposed usable runtime networking via ${placementLabel}; cleaning up`,
+        allocationFailure
+          ? `[deploy] ${placementLabel} did not start ${deployment.itemHash}: ${nodeSaid}; cleaning up`
+          : `[deploy] processed deployment ${deployment.itemHash} never exposed usable runtime networking via ${placementLabel}; cleaning up`,
       );
       await forgetDeployment({
         sender: identity.address,
         instanceItemHash: deployment.itemHash,
-        reason: `Processed deployment never exposed runtime networking${runtime?.diagnostics?.state ? ` (${runtime.diagnostics.state})` : ""}`,
+        reason: allocationFailure
+          ? `CRN did not start the instance: ${nodeSaid}`.slice(0, 500)
+          : `Processed deployment never exposed runtime networking${runtime?.diagnostics?.state ? ` (${runtime.diagnostics.state})` : ""}`,
         signer: identity.signer,
         hasher,
         fetch: fetchImpl,
         channel: plan.channel,
         apiHost: plan.apiHost,
       });
+      if (allocationFailure?.code === CAPACITY_ALLOCATION_FAILURE_CODE) {
+        noRoom.push(placementLabel);
+      }
       lastError = new Error(
-        `Deployment ${deployment.itemHash} via ${placementLabel} was processed but did not expose runtime networking in time.${runtime?.diagnostics?.reason ? ` ${runtime.diagnostics.reason}` : ""}`,
+        allocationFailure
+          ? `Deployment ${deployment.itemHash} via ${placementLabel} was processed, but the node did not start it: ${nodeSaid}.`
+          : `Deployment ${deployment.itemHash} via ${placementLabel} was processed but did not expose runtime networking in time.${runtime?.diagnostics?.reason ? ` ${runtime.diagnostics.reason}` : ""}`,
       );
       continue;
     }
@@ -1652,6 +1727,14 @@ async function runDeployPlan(
   }
 
   log(`[deploy] no candidate CRN succeeded`);
+  if (noRoom.length > 0 && noRoom.length === placementCandidates.length) {
+    throw new DeployCapacityError(vmSize, noRoom);
+  }
+  if (noRoom.length > 0) {
+    log(
+      `[deploy] ${noRoom.length} of ${placementCandidates.length} candidates had no room for ${formatDeployVmSize(vmSize)}: ${noRoom.join(", ")}`,
+    );
+  }
   throw (
     lastError ?? new Error("No compatible CRN deployment attempt succeeded.")
   );

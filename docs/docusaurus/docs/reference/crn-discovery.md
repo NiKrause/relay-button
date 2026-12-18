@@ -15,7 +15,7 @@ two is deliberately **not** the default.
 | Registration state | implied (inactive nodes filtered) | `status`, `parent`, `inactive_since`, `locked` |
 | **`qemu_support`** | yes | **no** |
 | **`system_usage`** (free CPU / RAM / disk) | yes | **no** |
-| **Liveness** | yes — the whole point of the service | **no** — registration is not aliveness |
+| **Liveness** | for the nodes its poller reached — see [Entries the list never reached](#entries-the-list-never-reached) | **no** — registration is not aliveness |
 | Geo fields | sometimes pre-filled | never |
 
 The aggregate is the ground truth `crns.json` is *derived* from. That makes it
@@ -58,7 +58,9 @@ this flag we hand such a node a full allocation attempt before finding out.
 drop nodes that cannot fit the requested `vcpus` / `memoryMiB` / `diskMiB`
 *before* any request is sent. Without it, a full node is indistinguishable from
 an idle one until it answers `503 Insufficient capacity` — and each such
-mistake costs a failover cycle measured in minutes, not seconds.
+mistake costs a failover cycle measured in minutes, not seconds. It is a first
+filter and not the node's decision: see
+[When a node refuses](#when-a-node-refuses-allocation).
 
 Both fields are simply absent on aggregate-sourced records rather than `false`,
 which `filterDeployableCrns()` already treats as "unknown, keep" — so nothing
@@ -68,6 +70,86 @@ is wrongly rejected. But "keep" is not "verified": the filter goes from
 So defaulting to the aggregate would trade a **rare** outage for a
 **permanent** rise in failed first attempts. The fallback buys the resilience
 without paying that cost on every healthy day.
+
+## Entries the list never reached
+
+`crns.json` lists every registered node, whether its poller reached the node
+or not. `filter_inactive=true` drops only the nodes the registry marked
+inactive. An entry the poller did not reach has `config_from_crn: false` and
+`null` for `version`, `qemu_support` and `system_usage`. It still has a score,
+because the score is the network's view of the node over time and not this
+poll. On 2026-12-18 the filtered list held 639 entries, and 490 of them were
+of this kind.
+
+Such an entry passes `filterDeployableCrns()`: its fields are unknown, and
+unknown is kept. By score alone it can also rank first. On 2026-12-18 three
+of the five candidates of one deploy were entries like this, ranked first,
+second and fourth, and all three failed at once.
+
+So the order is: nodes that reported live first, then by score.
+`crnReportedLive()` is true for a record with a `version` and a
+`system_usage` the node marked `active`. `filterDeployableCrns()` and
+`rankCandidateCrns()` both sort by it, the shuffle of the top five stays
+inside the nodes that reported, and a country preference orders the nodes
+that reported before it orders the rest. Entries that never reported are not
+dropped. They are tried after every node that did.
+
+Records from the aggregate report neither field, so for them the order is the
+plain score order as before, and [the reachability probe](#the-reachability-probe)
+does the checking.
+
+## When a node refuses: `allocation`
+
+`system_usage` does not decide whether a node takes a VM. The node does, on
+its own admission. On 2026-12-18 two nodes on aleph-vm 2.2.0 that published
+40 to 48 GiB of available memory and about 700 GiB of available disk refused
+a VM of 2 vCPU, 4096 MiB and 40960 MiB. Asked for 1 vCPU, 2048 MiB and
+20480 MiB, one of them had the VM running after about 90 seconds. No field of
+`crns.json` shows that limit.
+
+The node says so itself. Since aleph-vm 2.2.0 an entry of
+`GET /v2/about/executions/list` carries an `allocation` block for a VM the
+node has not started:
+
+```json
+"allocation": {
+  "state": "failed",
+  "attempts": 3,
+  "error": { "code": "insufficient_capacity", "message": "This node has no room for this VM" },
+  "next_retry_at": "…"
+}
+```
+
+`state` is `planned`, `resolving`, `downloading` or `failed`. A node retries a
+failed start on its own, by default 30 seconds after the first failure and
+doubling up to 15 minutes, so `failed` alone does not mean the VM will never
+run there.
+`error.code` comes from a closed set, and aleph-vm's
+`doc/scheduler-allocations.md` says what each code means.
+
+`waitForVmRuntime()` reads the block. A failed allocation is the state
+`allocation-failed`, with the node's code, sentence, attempt count and next
+retry in `diagnostics.allocationFailure`. What happens next depends on the
+code:
+
+| `error.code` | The wait |
+| --- | --- |
+| `insufficient_capacity`, `unsupported` | ends on that poll. aleph-vm documents these as "place it elsewhere" and "no later attempt does better" (`FINAL_ALLOCATION_FAILURE_CODES`) |
+| any other, including one this package does not know | goes on until the VM runs or the attempts are used up. `message_unavailable` is what a node answers before it has seen a message that was only just broadcast |
+
+Before this, such a record read as `execution-missing-host-ipv4`, and the
+deploy polled a node that had already said no for all of its attempts: 40
+polls, 5 seconds apart, on each such node.
+
+The GitHub Actions path prints the block on its `[deploy] runtime …` line and
+forgets the instance before it moves on. That matters because of the node's
+own retries: an instance left behind could still start later and be billed.
+When every candidate answered `insufficient_capacity`, the deploy fails with
+a `DeployCapacityError` whose message names the vCPUs, memory and disk that
+were asked for.
+
+A node on an aleph-vm before 2.2.0 publishes no `allocation` block. For it
+nothing changes.
 
 ## Confidential nodes
 

@@ -7,9 +7,11 @@ import {
   extractReferenceHashes,
   messageTypeFromEnvelope,
   normalizeExecution,
+  normalizeExecutionAllocation,
   normalizeMessageStatus,
   normalizeProxyUrl
 } from '../src/aleph-normalizers.ts'
+import { EXECUTION_REFUSED_FOR_CAPACITY, EXECUTION_RUNNING } from './fixtures/crn-records.ts'
 
 test('normalizeMessageStatus maps known statuses and defaults to unknown', () => {
   assert.equal(normalizeMessageStatus('processed'), 'processed')
@@ -113,4 +115,49 @@ test('normalizeExecution produces v1 execution shapes when only legacy fields ex
   assert.equal(result.version, 'v1')
   assert.equal(result.networking.ipv4, '203.0.113.7')
   assert.equal(result.networking.ipv6, '2001:db8::7')
+})
+
+test('normalizeExecution keeps the allocation block of a VM the node could not start', () => {
+  const result = normalizeExecution(EXECUTION_REFUSED_FOR_CAPACITY, 'https://crn.example.com')
+
+  // An empty `networking` has none of the v2 keys, so the shape reads as v1;
+  // the allocation block has to survive that.
+  assert.equal(result.version, 'v1')
+  assert.equal(result.networking.ipv4, null)
+  assert.deepEqual(result.allocation, {
+    state: 'failed',
+    attempts: 3,
+    error: {
+      code: 'insufficient_capacity',
+      message: 'This node has no room for this VM'
+    },
+    next_retry_at: '2026-12-18T09:41:30+00:00'
+  })
+})
+
+test('normalizeExecution reports no allocation for a running VM and for nodes that publish none', () => {
+  assert.equal(normalizeExecution(EXECUTION_RUNNING, 'https://crn.example.com').allocation, null)
+  assert.equal(
+    normalizeExecution({ networking: { host_ipv4: '203.0.113.5' } }, 'https://crn.example.com').allocation,
+    null
+  )
+})
+
+test('normalizeExecutionAllocation keeps node-written text to one bounded line', () => {
+  const allocation = normalizeExecutionAllocation({
+    state: 'failed',
+    attempts: 'three',
+    error: {
+      code: 'internal',
+      message: `first line\n::error::second line\r\n${'x'.repeat(400)}`
+    }
+  })
+
+  assert.equal(allocation?.attempts, null)
+  assert.equal(allocation?.error?.code, 'internal')
+  assert.doesNotMatch(allocation?.error?.message ?? '', /[\r\n]/)
+  assert.match(allocation?.error?.message ?? '', /^first line ::error::second line x+$/)
+  assert.equal(allocation?.error?.message?.length, 200)
+  assert.equal(normalizeExecutionAllocation(null), null)
+  assert.equal(normalizeExecutionAllocation('failed'), null)
 })

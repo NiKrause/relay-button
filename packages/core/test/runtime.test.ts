@@ -1,7 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
+import { normalizeExecution } from '../src/aleph-normalizers.ts'
 import {
+  describeAllocationFailure,
   describeRuntimeAvailability,
   fetch2n6WebAccessUrl,
   fetchCrnExecutionMap,
@@ -9,6 +11,13 @@ import {
   fetchVmRuntime,
   waitForVmRuntime
 } from '../src/runtime.ts'
+import {
+  EXECUTION_DOWNLOADING,
+  EXECUTION_MESSAGE_UNAVAILABLE,
+  EXECUTION_REFUSED_FOR_CAPACITY,
+  EXECUTION_RUNNING,
+  executionWithAllocation
+} from './fixtures/crn-records.ts'
 
 function jsonResponse(payload: unknown, status = 200) {
   return {
@@ -314,4 +323,195 @@ test('waitForVmRuntime does not reject based only on scheduler vm_ipv6 when gues
   assert.equal(result.ipv6, 'fc00:1:2:3::10')
   assert.equal(result.diagnostics?.state, 'ready')
   assert.equal(result.diagnostics?.timedOut, undefined)
+})
+
+// A pinned deployment as the deploy loop polls it: no scheduler allocation, no
+// proxy, and the node's executions list answering with the given records in
+// turn (the last one repeats).
+function pinnedRuntimeFetch(records: unknown[]) {
+  const polls = { executions: 0 }
+  const fetch = async (url: string | URL) => {
+    if (String(url).includes('scheduler.api.aleph.cloud')) return jsonResponse({}, 404)
+    if (String(url).includes('api.2n6.me')) return jsonResponse({}, 404)
+    if (String(url).includes('/v2/about/executions/list')) {
+      const record = records[Math.min(polls.executions, records.length - 1)]
+      polls.executions += 1
+      return jsonResponse({ 'instance-1': record })
+    }
+    throw new Error(`Unexpected URL ${String(url)}`)
+  }
+  return { fetch, polls }
+}
+
+test('describeRuntimeAvailability gives a refused allocation a state of its own, with the node\'s code and sentence', () => {
+  const execution = normalizeExecution(EXECUTION_REFUSED_FOR_CAPACITY, 'https://crn.example.com')
+  const result = describeRuntimeAvailability({
+    allocation: { source: 'manual', crnHash: 'crn-1', crnUrl: 'https://crn.example.com' },
+    execution,
+    hostIpv4: null,
+    mappedPorts: {}
+  })
+
+  assert.equal(result.state, 'allocation-failed')
+  assert.deepEqual(result.allocationFailure, {
+    code: 'insufficient_capacity',
+    message: 'This node has no room for this VM',
+    attempts: 3,
+    nextRetryAt: '2026-12-18T09:41:30+00:00',
+    final: true
+  })
+  assert.equal(
+    result.reason,
+    'The CRN refused this VM after 3 attempts: insufficient_capacity (This node has no room for this VM). Another node has to take it.'
+  )
+  assert.equal(result.executionSeen, true)
+})
+
+test('describeAllocationFailure tells a refusal from a start the node is still retrying', () => {
+  const failure = (record: unknown) =>
+    describeAllocationFailure(normalizeExecution(record as never, 'https://crn.example.com'))
+
+  assert.equal(failure(EXECUTION_REFUSED_FOR_CAPACITY)?.final, true)
+  assert.equal(
+    failure(executionWithAllocation({ state: 'failed', attempts: 1, error: { code: 'unsupported', message: 'This node cannot run this VM' } }))?.final,
+    true
+  )
+  assert.equal(failure(EXECUTION_MESSAGE_UNAVAILABLE)?.final, false)
+  assert.equal(failure(EXECUTION_MESSAGE_UNAVAILABLE)?.code, 'message_unavailable')
+
+  // aleph-vm asks for an unknown code to be read as `internal`; so is none.
+  assert.deepEqual(failure(executionWithAllocation({ state: 'failed', attempts: 2, error: { code: 'brand_new_code', message: 'Something new' } })), {
+    code: 'brand_new_code',
+    message: 'Something new',
+    attempts: 2,
+    nextRetryAt: null,
+    final: false
+  })
+  assert.equal(failure(executionWithAllocation({ state: 'failed' }))?.code, 'internal')
+
+  assert.equal(failure(EXECUTION_DOWNLOADING), null)
+  assert.equal(failure(EXECUTION_RUNNING), null)
+  assert.equal(describeAllocationFailure(null), null)
+})
+
+test('describeRuntimeAvailability still reads an allocation in progress as a start that has no host IPv4 yet', () => {
+  const result = describeRuntimeAvailability({
+    execution: normalizeExecution(EXECUTION_DOWNLOADING, 'https://crn.example.com'),
+    hostIpv4: null,
+    mappedPorts: {}
+  })
+
+  assert.equal(result.state, 'execution-missing-host-ipv4')
+  assert.equal(result.allocationFailure, undefined)
+})
+
+test('waitForVmRuntime stops on the first poll when the node has no room', async () => {
+  const { fetch, polls } = pinnedRuntimeFetch([EXECUTION_REFUSED_FOR_CAPACITY])
+  const seen: string[] = []
+  let slept = 0
+
+  const result = await waitForVmRuntime({
+    itemHash: 'instance-1',
+    crnHash: 'crn-1',
+    crns: [{ hash: 'crn-1', address: 'https://crn.example.com' }],
+    attempts: 40,
+    delayMs: 5000,
+    sleep: async () => {
+      slept += 1
+    },
+    onAttempt: (runtime, attempt, attempts) => {
+      seen.push(`${attempt}/${attempts} ${runtime.diagnostics?.state}`)
+    },
+    fetch
+  })
+
+  assert.deepEqual(seen, ['1/40 allocation-failed'])
+  assert.equal(polls.executions, 1)
+  assert.equal(slept, 0)
+  assert.equal(result.diagnostics?.allocationFailure?.code, 'insufficient_capacity')
+  assert.equal(result.diagnostics?.timedOut, undefined)
+  assert.equal(result.execution?.allocation?.state, 'failed')
+})
+
+test('waitForVmRuntime keeps polling a node that is still downloading, and stops once it refuses', async () => {
+  const { fetch, polls } = pinnedRuntimeFetch([
+    EXECUTION_DOWNLOADING,
+    EXECUTION_DOWNLOADING,
+    EXECUTION_REFUSED_FOR_CAPACITY
+  ])
+  const seen: string[] = []
+
+  const result = await waitForVmRuntime({
+    itemHash: 'instance-1',
+    crnHash: 'crn-1',
+    crns: [{ hash: 'crn-1', address: 'https://crn.example.com' }],
+    attempts: 40,
+    delayMs: 1,
+    sleep: async () => undefined,
+    onAttempt: (runtime) => {
+      seen.push(String(runtime.diagnostics?.state))
+    },
+    fetch
+  })
+
+  assert.deepEqual(seen, ['execution-missing-host-ipv4', 'execution-missing-host-ipv4', 'allocation-failed'])
+  assert.equal(polls.executions, 3)
+  assert.equal(result.diagnostics?.state, 'allocation-failed')
+})
+
+test('waitForVmRuntime waits through a failure the node retries, and takes the VM when it starts', async () => {
+  const { fetch, polls } = pinnedRuntimeFetch([
+    EXECUTION_MESSAGE_UNAVAILABLE,
+    EXECUTION_MESSAGE_UNAVAILABLE,
+    EXECUTION_RUNNING
+  ])
+  const seen: string[] = []
+
+  const result = await waitForVmRuntime({
+    itemHash: 'instance-1',
+    crnHash: 'crn-1',
+    crns: [{ hash: 'crn-1', address: 'https://crn.example.com' }],
+    attempts: 40,
+    delayMs: 1,
+    sleep: async () => undefined,
+    onAttempt: (runtime) => {
+      seen.push(`${runtime.diagnostics?.state}:${runtime.diagnostics?.allocationFailure?.code ?? '-'}`)
+    },
+    fetch
+  })
+
+  assert.deepEqual(seen, [
+    'allocation-failed:message_unavailable',
+    'allocation-failed:message_unavailable',
+    'ready:-'
+  ])
+  assert.equal(polls.executions, 3)
+  assert.equal(result.hostIpv4, '203.0.113.40')
+  assert.equal(result.diagnostics?.state, 'ready')
+})
+
+test('waitForVmRuntime marks a timeout only when the last poll left the question open', async () => {
+  const waitFor = async (records: unknown[], attempts: number) =>
+    waitForVmRuntime({
+      itemHash: 'instance-1',
+      crnHash: 'crn-1',
+      crns: [{ hash: 'crn-1', address: 'https://crn.example.com' }],
+      attempts,
+      delayMs: 1,
+      sleep: async () => undefined,
+      fetch: pinnedRuntimeFetch(records).fetch
+    })
+
+  const retrying = await waitFor([EXECUTION_MESSAGE_UNAVAILABLE], 3)
+  assert.equal(retrying.diagnostics?.state, 'allocation-failed')
+  assert.equal(retrying.diagnostics?.timedOut, true)
+
+  // The answer arrives on the very last poll: an answer, not a timeout.
+  const refusedLast = await waitFor([EXECUTION_DOWNLOADING, EXECUTION_REFUSED_FOR_CAPACITY], 2)
+  assert.equal(refusedLast.diagnostics?.state, 'allocation-failed')
+  assert.equal(refusedLast.diagnostics?.timedOut, undefined)
+
+  const readyLast = await waitFor([EXECUTION_DOWNLOADING, EXECUTION_RUNNING], 2)
+  assert.equal(readyLast.diagnostics?.state, 'ready')
+  assert.equal(readyLast.diagnostics?.timedOut, undefined)
 })

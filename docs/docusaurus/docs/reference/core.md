@@ -30,12 +30,12 @@ private key and a browser holding a MetaMask connection.
 | Module | Owns |
 | --- | --- |
 | `manifests` | `validateRootfsManifest`, `verifyRootfsExists` — a manifest is checked before anything is signed |
-| `crns` | `fetchCrnsFromList`, `filterDeployableCrns` — candidate discovery and compatibility |
+| `crns` | `fetchCrnsFromList`, `filterDeployableCrns`, `crnReportedLive` — candidate discovery, compatibility, and the order: nodes that reported live before nodes the list never reached |
 | `confidential` | `isConfidentialCrn`, `enrichCrnsWithTee`, `assertValidTrustedExecution` — which nodes can take a confidential instance, and a `trusted_execution` block Aleph will accept ([CRN discovery](./crn-discovery.md#confidential-nodes)) |
 | `instance-deployment` | Building the `INSTANCE` message, SSH key normalisation |
 | `broadcast` | Publishing a signed message and waiting for Aleph to process it |
 | `deployment-inspection` | Reading back what a deployment actually became |
-| `runtime` | Waiting for the CRN to expose runtime networking and mapped ports |
+| `runtime` | Waiting for the CRN to expose runtime networking and mapped ports; `describeAllocationFailure` reads a node's refusal and ends the wait when it is final ([CRN discovery](./crn-discovery.md#when-a-node-refuses-allocation)) |
 | `guest` | `notifyCrnAllocation`, configuring the guest after boot |
 | `bootstrap-registration` | Publishing and reading relay bootstrap records |
 | `bootstrap-config`, `bootstrap-reconcile` | Guest configuration handoff, reconciling owner records |

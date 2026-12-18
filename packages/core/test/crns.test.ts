@@ -1,7 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
+import type { CrnRecord } from '@le-space/shared-types'
+
 import {
+  crnReportedLive,
   enrichCrnsWithGeo,
   fetchCrns,
   fetchCrnsFromAggregate,
@@ -14,6 +17,11 @@ import {
   rankCandidateCrns,
   selectPreferredCrn
 } from '../src/crns.ts'
+import { CRN_LIST_TOP_FIVE } from './fixtures/crn-records.ts'
+
+// crns.json writes `null` where the shared type says "absent"; the list
+// reader casts the same way.
+const LISTED_TOP_FIVE = CRN_LIST_TOP_FIVE as unknown as CrnRecord[]
 
 function jsonResponse(payload: unknown, status = 200) {
   return {
@@ -436,4 +444,66 @@ test('filterReachableCrns keeps the ranking when no CRN is reachable at all', as
 
   assert.deepEqual(result.map((crn) => crn.hash), ['crn-1', 'crn-2'])
   assert.match(diagnostics[0], /keeping the unverified ranking/)
+})
+
+test('crnReportedLive needs both a version and a system_usage the node marked active', () => {
+  assert.deepEqual(
+    LISTED_TOP_FIVE.filter(crnReportedLive).map((crn) => crn.name),
+    ['NodeCity3', 'DV5']
+  )
+  assert.equal(crnReportedLive({ hash: 'a', version: '2.2.0' }), false)
+  assert.equal(crnReportedLive({ hash: 'b', system_usage: { active: true } }), false)
+  assert.equal(crnReportedLive({ hash: 'c', version: '2.2.0', system_usage: { active: true } }), true)
+  // What the corechannel aggregate yields: identity and score, nothing live.
+  assert.equal(crnReportedLive({ hash: 'd', address: 'https://d.example.com', score: 0.99 }), false)
+})
+
+test('filterDeployableCrns ranks the nodes the list reached ahead of better-scored ones it never reached', () => {
+  // By score alone: AlephVision4, NtS1, NodeCity3, Free To Link Sunshine3, DV5.
+  assert.deepEqual(
+    filterDeployableCrns(LISTED_TOP_FIVE).map((crn) => crn.name),
+    ['NodeCity3', 'DV5', 'AlephVision4', 'NtS1', 'Free To Link Sunshine3']
+  )
+})
+
+test('filterDeployableCrns keeps the plain score order when no node reported live', () => {
+  const fromAggregate = LISTED_TOP_FIVE.map(({ hash, name, address, score }) => ({ hash, name, address, score }))
+
+  assert.deepEqual(
+    filterDeployableCrns(fromAggregate).map((crn) => crn.name),
+    ['AlephVision4', 'NtS1', 'NodeCity3', 'Free To Link Sunshine3', 'DV5']
+  )
+})
+
+test('rankCandidateCrns never shuffles a node that did not report ahead of one that did', async () => {
+  const fetch = async (url: string | URL) => {
+    throw new Error(`Unexpected URL ${String(url)}`)
+  }
+
+  // The top pool is shuffled, so one run proves little.
+  for (let run = 0; run < 50; run += 1) {
+    const ranked = (await rankCandidateCrns(LISTED_TOP_FIVE, { fetch })).map((crn) => crn.name)
+
+    assert.deepEqual([...ranked.slice(0, 2)].sort(), ['DV5', 'NodeCity3'])
+    assert.deepEqual(ranked.slice(2), ['AlephVision4', 'NtS1', 'Free To Link Sunshine3'])
+  }
+})
+
+test('rankCandidateCrns applies a country preference among the nodes that reported, then among the rest', async () => {
+  const withCountries = LISTED_TOP_FIVE.map((crn) => ({
+    ...crn,
+    country_code: crn.name === 'DV5' || crn.name === 'NtS1' ? 'DE' : 'FR'
+  }))
+
+  const ranked = await rankCandidateCrns(withCountries, {
+    preferredCountryCode: 'DE',
+    fetch: async (url) => {
+      throw new Error(`Unexpected URL ${String(url)}`)
+    }
+  })
+
+  assert.deepEqual(
+    ranked.map((crn) => crn.name),
+    ['DV5', 'NodeCity3', 'NtS1', 'AlephVision4', 'Free To Link Sunshine3']
+  )
 })
