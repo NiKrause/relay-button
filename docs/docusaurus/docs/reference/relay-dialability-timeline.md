@@ -40,6 +40,24 @@ can connect** — for go peers that is certhash within seconds; for
 `orbitdb-relay` (no certhash transports) it is the 2n6 path, so worst-case
 several minutes.
 
+## What the deploy workflow's probe waits for
+
+The 2n6 name reaches the VM only once Aleph's 2n6.me gateway has picked the
+instance up in its sync. That has taken from minutes to a day; until then the
+name resolves to the gateway, which ends the TLS handshake with
+`tlsv1 alert internal error`, whatever the VM does. `api.2n6.me/api/hash/<instance>`
+answers `"active": false` and `"ipv6": null` meanwhile.
+
+So the reusable `aleph-rootfs-build-publish-deploy.yml`, like the daily smoke
+test, first waits for that route (`two_n6_route_wait_seconds`, default 600),
+then probes, and probes required addresses that did not answer again for
+`probe_retry_window_ms` (default 600000) every `probe_retry_interval_ms`
+(default 30000). If the route is still inactive after the wait, `proxy-wss` is
+probed but cannot fail the run, and the run says so in a warning: a failure
+there is the gateway's, not the VM's, and the VM should not be replaced for it.
+Once the route is active, a failing `proxy-wss` probe fails the run, because
+it then points at Caddy or its certificate on the VM.
+
 ## Guarantees the guest gives (v0.6.41 / v0.6.42)
 
 The guest scripts enforce two invariants before anything reaches the Aleph
