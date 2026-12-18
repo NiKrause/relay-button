@@ -10,6 +10,7 @@ import type {
   Tier
 } from '../../../browser/src/types.ts'
 import type { CrnSource, CrnSourcePreference } from '../../../browser/src/aleph-api.ts'
+import type { UsdEurRate } from '../../../browser/src/money.ts'
 import type { LatestDeploymentSource } from '../../../browser/src/latest-deployment.ts'
 import type { ResolvedManifestSource } from './manifest-source'
 import type { DeploymentProgressEvent } from '../../../shared-types/src/deployment.ts'
@@ -76,6 +77,14 @@ export interface SponsorRelayProps {
   apiHosts?: string | readonly string[]
   crnListUrl?: string
   /**
+   * Where the euro rate for one US dollar is read when the prices are loaded:
+   * an address answering like Frankfurter's `latest?base=USD&symbols=EUR`.
+   * Defaults to Frankfurter, which passes on the ECB's daily reference rate.
+   * `null` or an empty string asks nobody: the summary then carries dollars
+   * only.
+   */
+  exchangeRateUrl?: string | null
+  /**
    * Which CRN source to read. `auto` falls back to the corechannel aggregate
    * when crns.json is down, `aggregate` skips crns.json, `list` disables the
    * fallback. `localStorage.LE_SPACE_CRN_SOURCE` overrides this at runtime.
@@ -129,6 +138,33 @@ export interface SponsorRelayPricingSummary {
   vcpus: number | null
   memoryMiB: number | null
   diskMiB: number | null
+  /** The same figures in money, and where each number comes from. */
+  money: SponsorRelayMoney
+}
+
+/**
+ * `requiredCredits` and `availableCredits` in US dollars and, where a rate
+ * could be read, in euros. Dollars follow from credits by a fixed ratio and
+ * are there whenever the credits are; euros are null without a rate, and the
+ * host shows dollars only rather than guess.
+ */
+export interface SponsorRelayMoney {
+  /** `requiredCredits` in US dollars (per hour, like the credits). */
+  requiredUsd: number | null
+  /** `availableCredits` in US dollars. */
+  availableUsd: number | null
+  /** `requiredCredits` in euros; null without a rate. */
+  requiredEur: number | null
+  /** `availableCredits` in euros; null without a rate. */
+  availableEur: number | null
+  /** The euro rate used, with its day and the address it was read at. */
+  eurRate: UsdEurRate | null
+  /** Credits for one US dollar. */
+  creditsPerUsd: number
+  /** Where Aleph writes that ratio down. */
+  creditsPerUsdSource: string
+  /** The address that states the price per hour in credits. */
+  pricingSource: string
 }
 
 export interface SponsorRelayRootfsHealth {

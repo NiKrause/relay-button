@@ -1419,3 +1419,114 @@ test("a confidential start loads the attestation WASM before anything is signed,
   assert.match(controller.getState().errorText, /the attestation module did not load/);
   assert.equal(controller.getState().confidentialPassphrase, "");
 });
+
+const RATE_URL = "https://api.frankfurter.dev/v1/latest?base=USD&symbols=EUR";
+
+function withExchangeRate(fetchImpl, answer) {
+  return async (input, init) => {
+    if (String(input).startsWith("https://api.frankfurter.dev/")) {
+      return answer(String(input));
+    }
+    return fetchImpl(input, init);
+  };
+}
+
+test("the pricing summary carries the credits in dollars and euros, with the sources", async () => {
+  const originalFetch = globalThis.fetch;
+  const seenUrls = [];
+  const asked = [];
+  const walletAddress = "0x1234000000000000000000000000000000000000";
+  const rootfsItemHash = "d".repeat(64);
+
+  globalThis.fetch = withExchangeRate(
+    crnRefreshFetch(seenUrls, walletAddress, rootfsItemHash),
+    (url) => {
+      asked.push(url);
+      return jsonResponse({ amount: 1, base: "USD", date: "2026-12-17", rates: { EUR: 0.85 } });
+    },
+  );
+
+  try {
+    const controller = crnRefreshController(walletAddress, rootfsItemHash);
+    await controller.refresh();
+
+    const { pricingSummary } = controller.getState();
+    assert.deepEqual(asked, [RATE_URL]);
+    assert.equal(pricingSummary.availableCredits, 100);
+    assert.deepEqual(pricingSummary.money, {
+      requiredUsd: pricingSummary.requiredCredits === null ? null : pricingSummary.requiredCredits / 1_000_000,
+      availableUsd: 0.0001,
+      requiredEur: pricingSummary.requiredCredits === null ? null : (pricingSummary.requiredCredits / 1_000_000) * 0.85,
+      availableEur: 0.0001 * 0.85,
+      eurRate: { eurPerUsd: 0.85, date: "2026-12-17", source: RATE_URL },
+      creditsPerUsd: 1_000_000,
+      creditsPerUsdSource: pricingSummary.money.creditsPerUsdSource,
+      pricingSource:
+        "https://api.aleph.im/api/v0/aggregates/0xFba561a84A537fCaa567bb7A2257e7142701ae2A.json?keys=pricing",
+    });
+    assert.match(pricingSummary.money.creditsPerUsdSource, /aleph-im\/aleph-rs/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("without a euro rate the summary carries dollars only, and the refresh still succeeds", async () => {
+  const originalFetch = globalThis.fetch;
+  const walletAddress = "0x1234000000000000000000000000000000000000";
+  const rootfsItemHash = "d".repeat(64);
+
+  globalThis.fetch = withExchangeRate(
+    crnRefreshFetch([], walletAddress, rootfsItemHash),
+    () => jsonResponse({ message: "not found" }, 503),
+  );
+
+  try {
+    const controller = crnRefreshController(walletAddress, rootfsItemHash);
+    await controller.refresh();
+
+    const state = controller.getState();
+    assert.equal(state.errorText, null);
+    assert.equal(state.pricingSummary.money.availableUsd, 0.0001);
+    assert.equal(state.pricingSummary.money.eurRate, null);
+    assert.equal(state.pricingSummary.money.availableEur, null);
+    assert.equal(state.pricingSummary.money.requiredEur, null);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("exchangeRateUrl null asks nobody for a rate; a custom address is asked instead of Frankfurter", async () => {
+  const originalFetch = globalThis.fetch;
+  const walletAddress = "0x1234000000000000000000000000000000000000";
+  const rootfsItemHash = "d".repeat(64);
+
+  try {
+    const silent = [];
+    globalThis.fetch = crnRefreshFetch(silent, walletAddress, rootfsItemHash);
+    const off = crnRefreshController(walletAddress, rootfsItemHash, { exchangeRateUrl: null });
+    await off.refresh();
+    assert.equal(silent.some((entry) => entry.includes("frankfurter")), false);
+    assert.equal(off.getState().pricingSummary.money.eurRate, null);
+    assert.equal(off.getState().pricingSummary.money.availableUsd, 0.0001);
+
+    const own = [];
+    const base = crnRefreshFetch([], walletAddress, rootfsItemHash);
+    globalThis.fetch = async (input, init) => {
+      if (String(input).startsWith("https://rates.example/")) {
+        own.push(String(input));
+        return jsonResponse({ base: "USD", date: "2026-12-16", rates: { EUR: 0.9 } });
+      }
+      return base(input, init);
+    };
+    const custom = crnRefreshController(walletAddress, rootfsItemHash, { exchangeRateUrl: "https://rates.example/usd-eur" });
+    await custom.refresh();
+    assert.deepEqual(own, ["https://rates.example/usd-eur"]);
+    assert.deepEqual(custom.getState().pricingSummary.money.eurRate, {
+      eurPerUsd: 0.9,
+      date: "2026-12-16",
+      source: "https://rates.example/usd-eur",
+    });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

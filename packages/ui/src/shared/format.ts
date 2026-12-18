@@ -22,6 +22,38 @@ export function formatNumber(
   }).format(value);
 }
 
+/**
+ * A sum of money as "$0.34" or "€0.29". Sums under a cent keep four decimals,
+ * because an hour of a small node costs about a cent and "$0.01" would hide
+ * the difference between tiers.
+ */
+export function formatMoney(
+  value: number | null | undefined,
+  currency: "USD" | "EUR",
+): string {
+  if (value == null || !Number.isFinite(value)) return "-";
+  const digits = Math.abs(value) > 0 && Math.abs(value) < 0.1 ? 4 : 2;
+  return new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency,
+    maximumFractionDigits: digits,
+    minimumFractionDigits: 2,
+  }).format(value);
+}
+
+/**
+ * The money beside a credit figure: " (≈ $0.34 · €0.29)", dollars only
+ * without a euro figure, and nothing where the dollars are unknown.
+ */
+export function formatCreditsInMoney(
+  usd: number | null | undefined,
+  eur: number | null | undefined,
+): string {
+  if (usd == null || !Number.isFinite(usd)) return "";
+  const euros = eur == null || !Number.isFinite(eur) ? "" : ` · ${formatMoney(eur, "EUR")}`;
+  return ` (≈ ${formatMoney(usd, "USD")}${euros})`;
+}
+
 export function formatDateTime(
   value: string | number | null | undefined,
 ): string {
