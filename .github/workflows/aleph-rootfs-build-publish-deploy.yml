@@ -210,6 +210,21 @@ on:
         required: false
         default: "1500"
         type: string
+      probe_retry_window_ms:
+        description: How long required addresses that did not answer are probed again, in milliseconds. "0" probes once
+        required: false
+        default: "600000"
+        type: string
+      probe_retry_interval_ms:
+        description: Pause between probe rounds in milliseconds
+        required: false
+        default: "30000"
+        type: string
+      two_n6_route_wait_seconds:
+        description: How long to wait for Aleph's 2n6.me gateway to report the new VM's route active before probing. While it is not active, proxy-wss is probed but cannot fail the run. "0" does not wait
+        required: false
+        default: "600"
+        type: string
       retain_successful_deployments:
         description: Keep only the latest N successful published+deployed records. Use 0 to skip retention.
         required: false
@@ -804,6 +819,61 @@ jobs:
           publish_port_forwards: "true"
           required_ports_json: ${{ steps.rootfs_contract.outputs.required_ports_json }}
 
+      # Aleph's 2n6.me gateway routes a VM's name only after its sync has
+      # picked the instance up, which has taken from minutes to a day. Before
+      # that the name resolves to the gateway, the TLS handshake fails, and a
+      # proxy-wss probe says nothing about the VM. So the probe waits for
+      # api.2n6.me to report the route active, and while it is not, proxy-wss
+      # is probed but cannot fail the run. Once the route is active, a failing
+      # proxy-wss probe is the VM's (Caddy, its certificate) and fails the run.
+      - name: Wait for the 2n6.me route
+        if: >-
+          ${{
+            inputs.deploy_vm &&
+            inputs.enable_caddy_proxy &&
+            steps.deploy_vm.outputs.instance_item_hash != ''
+          }}
+        id: two_n6_route
+        env:
+          ITEM_HASH: ${{ steps.deploy_vm.outputs.instance_item_hash }}
+          WAIT_SECONDS: ${{ inputs.two_n6_route_wait_seconds }}
+        run: |
+          start=$(date +%s)
+          active=false
+          while :; do
+            route=$(curl -fsS -m 15 "https://api.2n6.me/api/hash/${ITEM_HASH}" || true)
+            if [[ "$(jq -r '.active // false' <<<"$route" 2>/dev/null)" == "true" ]]; then
+              active=true
+              echo "2n6 route $(jq -r .url <<<"$route") active after $(( $(date +%s) - start )) s"
+              break
+            fi
+            (( $(date +%s) - start + 15 > WAIT_SECONDS )) && break
+            sleep 15
+          done
+          if [[ "$active" != "true" ]]; then
+            sync=$(curl -fsS -m 15 https://api.2n6.me/api/status | jq -r '.last_sync_time // "unknown"' || echo unknown)
+            echo "::warning::2n6 route of ${ITEM_HASH} still inactive after $(( $(date +%s) - start )) s (gateway last sync: ${sync}). proxy-wss is probed best-effort; the VM is not at fault for it."
+          fi
+          echo "active=${active}" >> "$GITHUB_OUTPUT"
+
+      - name: Resolve relay probe families
+        if: ${{ inputs.deploy_vm }}
+        id: probe_families
+        env:
+          REQUIRED_JSON: ${{ inputs.relay_probe_required_families_json }}
+          BEST_EFFORT_JSON: ${{ inputs.relay_probe_best_effort_families_json }}
+          ROUTE_ACTIVE: ${{ steps.two_n6_route.outputs.active }}
+        run: |
+          required="${REQUIRED_JSON:-[]}"
+          best_effort="${BEST_EFFORT_JSON:-[]}"
+          if [[ "$ROUTE_ACTIVE" == "false" ]] && jq -e 'index("proxy-wss") != null' <<<"$required" >/dev/null; then
+            required=$(jq -c 'map(select(. != "proxy-wss"))' <<<"$required")
+            best_effort=$(jq -c '. + ["proxy-wss"] | unique' <<<"$best_effort")
+            echo "proxy-wss moved to best-effort: the 2n6.me route is not active yet"
+          fi
+          echo "required=${required}" >> "$GITHUB_OUTPUT"
+          echo "best_effort=${best_effort}" >> "$GITHUB_OUTPUT"
+
       - name: Probe deployed relay protocols
         if: >-
           ${{
@@ -819,11 +889,14 @@ jobs:
         env:
           ALEPH_VM_MODE: relay-probe
           ALEPH_RELAY_PROFILE: ${{ inputs.profile }}
-          ALEPH_RELAY_PROBE_REQUIRED_FAMILIES_JSON: ${{ inputs.relay_probe_required_families_json }}
-          ALEPH_RELAY_PROBE_BEST_EFFORT_FAMILIES_JSON: ${{ inputs.relay_probe_best_effort_families_json }}
+          ALEPH_RELAY_PROBE_REQUIRED_FAMILIES_JSON: ${{ steps.probe_families.outputs.required }}
+          ALEPH_RELAY_PROBE_BEST_EFFORT_FAMILIES_JSON: ${{ steps.probe_families.outputs.best_effort }}
           ALEPH_RELAY_PROBE_PROXY_WSS_HOST_MATCHERS_JSON: ${{ inputs.relay_probe_proxy_wss_host_matchers_json }}
           PROBE_TIMEOUT_MS: ${{ inputs.probe_timeout_ms }}
           PROBE_SETTLE_MS: ${{ inputs.probe_settle_ms }}
+          # Empty means one round; the probe refuses "0".
+          PROBE_RETRY_WINDOW_MS: ${{ inputs.probe_retry_window_ms != '0' && inputs.probe_retry_window_ms || '' }}
+          PROBE_RETRY_INTERVAL_MS: ${{ inputs.probe_retry_interval_ms }}
           PROBE_MULTIADDRS_JSON: ${{ steps.deploy_vm.outputs.probe_multiaddrs_json }}
           BROWSER_BOOTSTRAP_MULTIADDRS_JSON: ${{ steps.deploy_vm.outputs.browser_bootstrap_multiaddrs_json }}
         run: node --input-type=module -e "import('./packages/node/src/site-runner.ts').then((m) => m.runSiteMode())"
