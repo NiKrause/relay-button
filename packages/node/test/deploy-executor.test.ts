@@ -2,7 +2,11 @@ import { createHash } from 'node:crypto'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { executeDeployPlan } from '../src/deploy-executor.ts'
+import { DeployCapacityError, executeDeployPlan } from '../src/deploy-executor.ts'
+import {
+  EXECUTION_REFUSED_FOR_CAPACITY,
+  EXECUTION_RUNNING
+} from '../../core/test/fixtures/crn-records.ts'
 import { deriveBootstrapPublisherPrivateKey } from '../src/bootstrap-publisher.ts'
 import type { DeployPlan } from '../src/deploy-plan.ts'
 import { deriveLibp2pSecp256k1IdentityFromEvmKey } from '../src/relay-identity.ts'
@@ -2235,4 +2239,154 @@ test('executeDeployPlan deploys from the corechannel aggregate when the CRN list
   assert.ok(calls.some((entry) => entry.includes('https://crn-dead.example.com/v2/about/executions/list')))
   assert.ok(calls.every((entry) => !entry.includes('https://crn-dead.example.com/control/allocation/notify')))
   assert.ok(calls.some((entry) => entry.includes('https://crn.example.com/control/allocation/notify')))
+})
+
+// Two pinned candidates, NodeCity3 ahead of DV5 by score, each answering its
+// executions list with the record given for it; `null` leaves the VM out of
+// the list. The size is the github-runner default the two nodes refused.
+function capacityScenario(records: { nodecity3: unknown; dv5: unknown }) {
+  const logs: string[] = []
+  const postedBodies: string[] = []
+  const executionPolls = { nodecity3: 0, dv5: 0 }
+  let instances = 0
+  // Every signed message takes one hash, an INSTANCE or its FORGET alike, so
+  // the instance hashes are the odd ones: hash-c1 on NodeCity3, hash-c3 on DV5.
+  const instanceHashes = ['hash-c1', 'hash-c3']
+
+  const plan: DeployPlan = {
+    ...DEPLOY_PLAN,
+    profile: 'github-runner',
+    crnHash: '',
+    vcpus: 2,
+    memoryMiB: 4096,
+    rootfsSizeMiB: 40960,
+    runtimeAttempts: 40,
+    enableCaddyProxy: false,
+    publishPortForwards: false,
+    autoConfigure: false,
+    verifyReachability: false
+  }
+
+  const dependencies = {
+    sender: '0x1234',
+    signer: async () => '0xsigned',
+    hasher: (() => {
+      let count = 0
+      return () => `hash-c${++count}`
+    })(),
+    sleep: async () => undefined,
+    tcpProbe: async () => ({ ok: true }),
+    log: (message: string) => {
+      logs.push(message)
+    },
+    fetch: async (url: string | URL, init?: { method?: string; body?: unknown }) => {
+      const target = String(url)
+      if (target.includes('crns-list.aleph.sh')) {
+        return jsonResponse({
+          crns: [
+            { hash: 'nodecity3-hash', name: 'NodeCity3', address: 'https://nodecity3.example.com', score: 0.9951, country_code: 'DE' },
+            { hash: 'dv5-hash', name: 'DV5', address: 'https://dv5.example.com', score: 0.9949, country_code: 'DE' }
+          ]
+        })
+      }
+      if (target.includes('/api/v0/messages') && init?.method === 'POST') {
+        const body = String(init.body ?? '')
+        postedBodies.push(body)
+        if (body.includes('"type":"INSTANCE"')) instances += 1
+        return jsonResponse({ message_status: 'pending' }, 202)
+      }
+      if (target.includes('scheduler.api.aleph.cloud')) return jsonResponse({}, 404)
+      if (target.includes('api.2n6.me')) return jsonResponse({}, 404)
+      if (target.includes('/v2/about/executions/list')) {
+        const node = target.includes('nodecity3.example.com') ? 'nodecity3' : 'dv5'
+        executionPolls[node] += 1
+        const record = records[node]
+        return jsonResponse(record ? { [instanceHashes[instances - 1]]: record } : {})
+      }
+      return jsonResponse({ status: 'processed', details: {}, message: { type: 'STORE' } })
+    }
+  }
+
+  return { plan, dependencies, logs, postedBodies, executionPolls }
+}
+
+test('executeDeployPlan leaves a node that has no room after one poll and says what the node said', async () => {
+  const scenario = capacityScenario({ nodecity3: EXECUTION_REFUSED_FOR_CAPACITY, dv5: EXECUTION_RUNNING })
+
+  const result = await executeDeployPlan(scenario.plan, scenario.dependencies)
+
+  assert.equal(result.itemHash, 'hash-c3')
+  assert.equal(result.selectedCrn?.name, 'DV5')
+  assert.equal(result.runtime?.hostIpv4, '203.0.113.40')
+
+  // One poll of 40, not 40: the node's answer is final.
+  assert.equal(scenario.executionPolls.nodecity3, 1)
+  assert.deepEqual(
+    scenario.logs.filter((line) => line.includes('runtime ') && line.includes('hash-c1')),
+    [
+      '[deploy] runtime 1/40 for hash-c1: state=allocation-failed host=- mapped_ports=0 allocation=failed code=insufficient_capacity attempts=3 message="This node has no room for this VM"'
+    ]
+  )
+  assert.ok(
+    scenario.logs.includes(
+      '[deploy] NodeCity3 did not start hash-c1: insufficient_capacity (This node has no room for this VM); cleaning up'
+    )
+  )
+  assert.ok(!scenario.logs.some((line) => line.includes('never exposed usable runtime networking')))
+
+  const forgetBodies = scenario.postedBodies.filter((body) => body.includes('"type":"FORGET"'))
+  assert.equal(forgetBodies.length, 1)
+  assert.match(forgetBodies[0], /hash-c1/)
+  assert.match(forgetBodies[0], /CRN did not start the instance: insufficient_capacity/)
+})
+
+test('executeDeployPlan names the size when every candidate has no room', async () => {
+  const scenario = capacityScenario({
+    nodecity3: EXECUTION_REFUSED_FOR_CAPACITY,
+    dv5: EXECUTION_REFUSED_FOR_CAPACITY
+  })
+
+  await assert.rejects(
+    () => executeDeployPlan(scenario.plan, scenario.dependencies),
+    (error: unknown) => {
+      assert.ok(error instanceof DeployCapacityError)
+      assert.equal(
+        error.message,
+        'None of the 2 candidate CRNs has room for a VM of 2 vCPU, 4096 MiB memory, 40960 MiB disk (insufficient_capacity): NodeCity3, DV5.'
+      )
+      assert.deepEqual(error.size, { vcpus: 2, memoryMiB: 4096, diskMiB: 40960 })
+      assert.deepEqual(error.crns, ['NodeCity3', 'DV5'])
+      return true
+    }
+  )
+
+  assert.deepEqual(scenario.executionPolls, { nodecity3: 1, dv5: 1 })
+  // Both refused instances are forgotten: a node retries a failed start on
+  // its own, so a VM left behind could still come up and be paid for.
+  const forgetBodies = scenario.postedBodies.filter((body) => body.includes('"type":"FORGET"'))
+  assert.equal(forgetBodies.length, 2)
+  assert.match(forgetBodies[0], /hash-c1/)
+  assert.match(forgetBodies[1], /hash-c3/)
+})
+
+test('executeDeployPlan keeps the last error when only some candidates had no room, and counts them in the log', async () => {
+  // DV5 never lists the VM: the old failure, after the full wait.
+  const scenario = capacityScenario({ nodecity3: EXECUTION_REFUSED_FOR_CAPACITY, dv5: null })
+
+  await assert.rejects(
+    () => executeDeployPlan({ ...scenario.plan, runtimeAttempts: 3 }, scenario.dependencies),
+    (error: unknown) => {
+      assert.ok(error instanceof Error)
+      assert.ok(!(error instanceof DeployCapacityError))
+      assert.match(error.message, /via DV5 was processed but did not expose runtime networking in time/)
+      return true
+    }
+  )
+
+  assert.deepEqual(scenario.executionPolls, { nodecity3: 1, dv5: 3 })
+  assert.ok(
+    scenario.logs.includes(
+      '[deploy] 1 of 2 candidates had no room for 2 vCPU, 4096 MiB memory, 40960 MiB disk: NodeCity3'
+    )
+  )
 })

@@ -1,8 +1,10 @@
 import type {
   CrnRecord,
   InstanceAllocation,
+  InstanceExecution,
   InstanceRuntimeDetails,
   InstanceWebAccess,
+  RuntimeAllocationFailure,
   RuntimeDiagnostics
 } from '@le-space/shared-types'
 
@@ -12,6 +14,19 @@ import { type FetchLike } from './manifests.ts'
 
 export const DEFAULT_SCHEDULER_ALLOCATION_URL = 'https://scheduler.api.aleph.cloud/api/v0/allocation'
 export const DEFAULT_TWO_N_SIX_HASH_URL = 'https://api.2n6.me/api/hash'
+
+// aleph-vm publishes a closed set of `allocation.error.code` values and says
+// what to do about each (doc/scheduler-allocations.md, read at 2.2.0). The node
+// retries every failed start on its own backoff, 30 s doubling up to 900 s, so
+// `failed` alone does not say "give up": `message_unavailable` is called
+// "usually transient" and is what a node answers when it has not seen a
+// just-broadcast message yet. Only these two are documented as final for the
+// node: "place it elsewhere" and "no later attempt does better".
+export const CAPACITY_ALLOCATION_FAILURE_CODE = 'insufficient_capacity'
+export const FINAL_ALLOCATION_FAILURE_CODES: readonly string[] = [
+  CAPACITY_ALLOCATION_FAILURE_CODE,
+  'unsupported'
+]
 
 type SchedulerAllocationPayload = {
   node?: {
@@ -180,6 +195,39 @@ export async function fetchCrnExecutionMap(
   }
 }
 
+/**
+ * The node's own account of a start it could not make, or null while the
+ * allocation is still in progress, has succeeded, or the node is older than
+ * aleph-vm 2.2.0 and publishes no `allocation` block.
+ */
+export function describeAllocationFailure(
+  execution: Pick<InstanceExecution, 'allocation'> | null | undefined
+): RuntimeAllocationFailure | null {
+  const allocation = execution?.allocation
+  if (allocation?.state !== 'failed') return null
+
+  // The node may add codes; an unknown one is to be read as `internal`, which
+  // is not final. A record without any code gets the same treatment.
+  const code = allocation.error?.code ?? 'internal'
+  return {
+    code,
+    message: allocation.error?.message ?? null,
+    attempts: allocation.attempts ?? null,
+    nextRetryAt: allocation.next_retry_at ?? null,
+    final: FINAL_ALLOCATION_FAILURE_CODES.includes(code)
+  }
+}
+
+/** True when polling the runtime again cannot change the answer. */
+export function isSettledRuntimeDiagnostics(diagnostics: RuntimeDiagnostics | null | undefined): boolean {
+  if (!diagnostics) return false
+  return (
+    diagnostics.state === 'ready' ||
+    diagnostics.state === 'execution-invalid-public-ipv6' ||
+    (diagnostics.state === 'allocation-failed' && diagnostics.allocationFailure?.final === true)
+  )
+}
+
 export function describeRuntimeAvailability(runtime: {
   allocation?: InstanceAllocation | null
   execution?: InstanceRuntimeDetails['execution']
@@ -230,6 +278,29 @@ export function describeRuntimeAvailability(runtime: {
       webAccessActive,
       mappedPortCount,
       proxyUrl
+    }
+  }
+
+  // Before the "no host IPv4 yet" states: a VM the node could not start has no
+  // networking either, and without this it reads as a start still in progress.
+  const allocationFailure = describeAllocationFailure(execution)
+  if (allocationFailure) {
+    const said = `${allocationFailure.code}${allocationFailure.message ? ` (${allocationFailure.message})` : ''}`
+    const attempts =
+      allocationFailure.attempts != null
+        ? ` after ${allocationFailure.attempts} attempt${allocationFailure.attempts === 1 ? '' : 's'}`
+        : ''
+    return {
+      state: 'allocation-failed',
+      reason: allocationFailure.final
+        ? `The CRN refused this VM${attempts}: ${said}. Another node has to take it.`
+        : `The CRN has not started this VM${attempts}: ${said}. The node retries on its own.`,
+      schedulerSource,
+      executionSeen: true,
+      webAccessActive,
+      mappedPortCount,
+      proxyUrl,
+      allocationFailure
     }
   }
 
@@ -404,10 +475,7 @@ export async function waitForVmRuntime(args: {
   let lastRuntime = await fetchVmRuntime(args)
   args.onAttempt?.(lastRuntime, 1, attempts)
   for (let attempt = 0; attempt < attempts - 1; attempt += 1) {
-    if (
-      lastRuntime.diagnostics?.state === 'ready' ||
-      lastRuntime.diagnostics?.state === 'execution-invalid-public-ipv6'
-    ) {
+    if (isSettledRuntimeDiagnostics(lastRuntime.diagnostics)) {
       return lastRuntime
     }
     await sleep(delayMs)
@@ -415,7 +483,8 @@ export async function waitForVmRuntime(args: {
     args.onAttempt?.(lastRuntime, attempt + 2, attempts)
   }
 
-  if (lastRuntime.diagnostics) {
+  // An answer that arrived on the last poll is an answer, not a timeout.
+  if (lastRuntime.diagnostics && !isSettledRuntimeDiagnostics(lastRuntime.diagnostics)) {
     lastRuntime.diagnostics.timedOut = true
   }
 

@@ -161,6 +161,27 @@ export function githubRunnerDeployEnv(args: {
   };
 }
 
+/**
+ * The one line `up` ends on when every candidate node had no room: the size as
+ * the flags that set it, because asking for less is what the caller can do.
+ * Null for every other failure. Reads the fields of the deploy executor's
+ * DeployCapacityError instead of testing its class, so this file stays free
+ * of the executor's imports.
+ */
+export function githubRunnerCapacityRefusal(
+  error: unknown,
+  size: Pick<GithubRunnerOptions, "vcpus" | "memoryMiB" | "diskMiB">,
+): string | null {
+  if (!(error instanceof Error) || error.name !== "DeployCapacityError") return null;
+  const crns = (error as { crns?: unknown }).crns;
+  const names = Array.isArray(crns) ? crns.map(String) : [];
+  const who =
+    names.length === 1
+      ? `the candidate CRN (${names[0]})`
+      : `all ${names.length} candidate CRNs (${names.join(", ")})`;
+  return `no runner started: ${who} had no room for --vcpus ${size.vcpus} --memory ${size.memoryMiB} --disk ${size.diskMiB}; ask for less with these flags.`;
+}
+
 export interface DeployedRunnerVm {
   itemHash: string;
   host: string;

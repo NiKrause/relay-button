@@ -24,6 +24,7 @@ import { promisify } from "node:util";
 
 import {
   GITHUB_RUNNER_NAME_PREFIX,
+  githubRunnerCapacityRefusal,
   githubRunnerDeployEnv,
   githubRunnerGuestFiles,
   githubRunnerLabels,
@@ -269,7 +270,8 @@ async function up(options) {
         // A deploy can fail after one of its placements was accepted (measured:
         // the error named a rejected node while an INSTANCE of this name ran).
         await removeVmsNamed(identity, name);
-        throw error;
+        const noRoom = githubRunnerCapacityRefusal(error, options);
+        throw noRoom ? new Error(`${name}: ${noRoom}`, { cause: error }) : error;
       }
       const vm = readDeployedRunnerVm(JSON.parse(output.trim().split("\n").pop()));
       log(`${name}: INSTANCE ${vm.itemHash} on ${vm.crnName || "?"}, SSH ${vm.host}:${vm.sshPort}`);
