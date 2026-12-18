@@ -102,6 +102,7 @@ Every prop is optional. The full type is `SponsorRelayProps` in
 | `apiHosts` | `string \| readonly string[]` | `['https://api2.aleph.im', 'https://api.aleph.im']` | Ordered Aleph API hosts with automatic failover on request errors. Accepts an array or a comma/whitespace-separated string. `api3.aleph.im` is filtered out. |
 | `crnListUrl` | `string` | `'https://crns-list.aleph.sh/crns.json'` | Source of the CRN (compute node) list used for compatibility filtering and scoring. When this endpoint is unreachable the client falls back to the `corechannel` aggregate read from `apiHosts`, so a crns-list outage no longer blocks deployment — see [CRN discovery](./crn-discovery.md). |
 | `crnSource` | `'auto' \| 'aggregate' \| 'list'` | `'auto'` | Which CRN source to read. `auto` falls back to the `corechannel` aggregate when `crnListUrl` is down, `aggregate` skips it, `list` disables the fallback so an outage surfaces as an error. Overridable at runtime without a reload via `localStorage.LE_SPACE_CRN_SOURCE` — see [CRN discovery](./crn-discovery.md#browser-the-live-switch). |
+| `exchangeRateUrl` | `string \| null` | `'https://api.frankfurter.dev/v1/latest?base=USD&symbols=EUR'` | Where the euro rate for one US dollar is read when the prices are loaded. The default is Frankfurter, which passes on the European Central Bank's daily reference rate. `null` or an empty string asks nobody, and the money figures are in dollars only — see [Credits in money](#credits-in-money). |
 | `confidential` | `boolean` | `false` | Ask for a confidential VM (AMD SEV-SNP). The panel offers only nodes that report SEV-SNP and run aleph-vm ≥ 2.1.2, labelled with country, version and operator, and quotes credits from Aleph's `instance_confidential` pricing (twice the compute price). The person can switch it in the panel. Starting one needs `confidentialStart`; without it the panel refuses — see [Confidential starts](#confidential-starts) and [CRN discovery](./crn-discovery.md#confidential-nodes). |
 | `confidentialStart` | `SponsorRelayConfidentialStart` | — | What a confidential start needs: `rootfsItemHash` (the encrypted rootfs), `relayUrl` (an [attest relay](./attest-relay.md), no default), `loadWasm` (the attestation WASM), optionally `rootfsSizeMiB`, `runtimeName` and `refusedNodesStorageKey`. See [Confidential starts](#confidential-starts). |
 | `schedulerApiHost` | `string` | `'https://scheduler.api.aleph.cloud'` | Aleph scheduler used to resolve the allocation for a submitted instance. |
@@ -110,6 +111,30 @@ Every prop is optional. The full type is `SponsorRelayProps` in
 | `position` | `'bottom-right' \| 'bottom-left' \| 'top-right' \| 'top-left'` | `'bottom-right'` | Which corner the floating launcher starts in. Ignored when `launcherMode` is `'inline'`, where your own layout places it. |
 | `draggable` | `boolean` | `false` | Let the user drag the launcher. The panel follows it and flips its open direction near an edge. |
 | `positionStorageKey` | `string` | — | `localStorage` key for the dragged position. Omit it and nothing is stored. |
+
+### Credits in money
+
+Aleph prices in credits. `state.pricingSummary.money` carries the same figures
+in money, with the place each number comes from, so that a host can show a
+price a person can judge and say where it is from:
+
+| Field | What it is |
+| --- | --- |
+| `requiredUsd`, `availableUsd` | `requiredCredits` and `availableCredits` in US dollars. There whenever the credits are. |
+| `requiredEur`, `availableEur` | The same in euros; `null` without a rate. |
+| `eurRate` | `{ eurPerUsd, date, source }`: the rate used, the day it is from and the address it was read at; `null` when it could not be read or `exchangeRateUrl` is `null`. |
+| `creditsPerUsd`, `creditsPerUsdSource` | 1,000,000 credits are one US dollar. Aleph's API returns credits only and has no field for the ratio, so it is a constant, and the link shows where Aleph's own command-line tool writes it down. |
+| `pricingSource` | The address of Aleph's pricing aggregate, which states the price of a compute unit in credits per hour. |
+
+The rate is read in the same refresh as the prices, never before, and only
+from `exchangeRateUrl`. A failed read is not an error: the euro fields stay
+`null`, or keep the last rate read, and a host shows dollars only. The address
+has to answer like Frankfurter does,
+`{ "base": "USD", "date": "2026-12-17", "rates": { "EUR": 0.85 } }`.
+
+A page with a Content-Security-Policy has to allow the host of
+`exchangeRateUrl` in `connect-src` (`https://api.frankfurter.dev` by default),
+or the request is blocked and the summary carries dollars only.
 
 ### Deploying the newest recorded deployment
 

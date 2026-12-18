@@ -1,7 +1,7 @@
 <script>
   import { onDestroy, onMount } from 'svelte'
 
-  import { GITHUB_MARK_PATH, UI_PACKAGE_VERSION, resolveSourceUrl, anchorPanelToLauncher, clampToViewport, createSponsorRelayController, readStoredPosition, resolveCornerPlacement, writeStoredPosition, formatDateTime, formatNumber, formatTierSpecLabel, joinMappedPorts, joinRequiredPortForwards, formatCrnOptionLabel, shortHash } from '../shared/index'
+  import { GITHUB_MARK_PATH, UI_PACKAGE_VERSION, resolveSourceUrl, anchorPanelToLauncher, clampToViewport, createSponsorRelayController, readStoredPosition, resolveCornerPlacement, writeStoredPosition, formatDateTime, formatNumber, formatCreditsInMoney, formatTierSpecLabel, joinMappedPorts, joinRequiredPortForwards, formatCrnOptionLabel, shortHash } from '../shared/index'
   import AccordionSection from './components/AccordionSection.svelte'
   import CopyButton from './components/CopyButton.svelte'
   import LauncherButton from './components/LauncherButton.svelte'
@@ -408,8 +408,8 @@ export let apiHosts = undefined
     <div class="metrics">
       <div class="metric-card">
         <span>Credits</span>
-        <strong>{formatNumber(state.pricingSummary.availableCredits, 0)} available</strong>
-        <small>{formatNumber(state.pricingSummary.requiredCredits, 0)} required</small>
+        <strong>{formatNumber(state.pricingSummary.availableCredits, 0)} available{formatCreditsInMoney(state.pricingSummary.money.availableUsd, state.pricingSummary.money.availableEur)}</strong>
+        <small>{formatNumber(state.pricingSummary.requiredCredits, 0)} required{formatCreditsInMoney(state.pricingSummary.money.requiredUsd, state.pricingSummary.money.requiredEur)}</small>
       </div>
       <div class="metric-card">
         <span>Tier spec</span>

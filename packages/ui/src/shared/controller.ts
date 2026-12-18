@@ -14,6 +14,14 @@ import {
   type RootfsManifestState,
   fetchWithTimeout,
   formatRootfsVersionLabel,
+  CREDITS_PER_USD,
+  CREDITS_PER_USD_SOURCE,
+  DEFAULT_EXCHANGE_RATE_URL,
+  creditsToUsd,
+  fetchUsdEurRate,
+  pricingSourceUrl,
+  usdToEur,
+  type UsdEurRate,
 } from "../../../browser/src/index.ts";
 import {
   appendDeploymentTokenToSshPublicKey,
@@ -458,6 +466,7 @@ function defaultState(props: SponsorRelayProps = {}): SponsorRelayState {
       vcpus: null,
       memoryMiB: null,
       diskMiB: null,
+      money: moneyOf(null, null, null, pricingSourceUrl()),
     },
     balance: null,
     crns: [],
@@ -499,6 +508,40 @@ function isDebugEnabled(props: SponsorRelayProps): boolean {
 // the browser console takes effect on the next refresh instead of needing a
 // page reload. That is the whole point of having it: the crns.json outage this
 // guards against is not something you can reproduce on demand.
+/**
+ * Credits in money. Dollars follow from the credits; euros only where a rate
+ * was read, so a host never shows a euro figure nobody can date.
+ */
+export function moneyOf(
+  requiredCredits: number | null,
+  availableCredits: number | null,
+  eurRate: UsdEurRate | null,
+  pricingSource: string,
+): SponsorRelayState["pricingSummary"]["money"] {
+  const requiredUsd = creditsToUsd(requiredCredits);
+  const availableUsd = creditsToUsd(availableCredits);
+  return {
+    requiredUsd,
+    availableUsd,
+    requiredEur: usdToEur(requiredUsd, eurRate),
+    availableEur: usdToEur(availableUsd, eurRate),
+    eurRate,
+    creditsPerUsd: CREDITS_PER_USD,
+    creditsPerUsdSource: CREDITS_PER_USD_SOURCE,
+    pricingSource,
+  };
+}
+
+/**
+ * The address the euro rate is read from; null where the host asked for
+ * dollars only (`exchangeRateUrl` null or empty).
+ */
+function exchangeRateUrlOf(props: SponsorRelayProps): string | null {
+  if (props.exchangeRateUrl === undefined) return DEFAULT_EXCHANGE_RATE_URL;
+  const url = String(props.exchangeRateUrl ?? "").trim();
+  return url || null;
+}
+
 function crnSourcePreference(props: SponsorRelayProps): CrnSourcePreference {
   const fromStorage = (() => {
     try {
@@ -2682,17 +2725,27 @@ export class SponsorRelayController {
       operator: shortOperator(crn.owner ?? crn.payment_receiver_address),
     }));
 
+    const requiredCredits = quote?.required ?? null;
+    const availableCredits =
+      quote?.available ?? balance?.credit_balance ?? null;
+
     this.patch({
       crnOptions,
       crnPinnedByUser: this.state.crnPinnedByUser && pinned != null,
       pricingSummary: {
         pricing,
         tier,
-        requiredCredits: quote?.required ?? null,
-        availableCredits: quote?.available ?? balance?.credit_balance ?? null,
+        requiredCredits,
+        availableCredits,
         vcpus: spec?.vcpus ?? null,
         memoryMiB: spec?.memoryMiB ?? null,
         diskMiB: spec?.diskMiB ?? null,
+        money: moneyOf(
+          requiredCredits,
+          availableCredits,
+          this.state.pricingSummary.money.eurRate,
+          pricingSourceUrl(this.client.apiHost),
+        ),
       },
       selectedCrn,
     });
@@ -2812,13 +2865,22 @@ export class SponsorRelayController {
     });
 
     try {
-      const [pricingSummary, crnList] = await Promise.all([
+      const exchangeRateUrl = exchangeRateUrlOf(this.props);
+      const [pricingSummary, crnList, eurRate] = await Promise.all([
         fetchInstancePricing(
           this.client.apiHost,
           undefined,
           this.state.confidential ? "instance_confidential" : "instance",
         ),
         this.client.fetchCrnsWithSource(crnSourcePreference(this.props)),
+        // The euro figure is an extra: without a rate the summary carries
+        // dollars only, and the refresh goes on. The last rate read stays.
+        exchangeRateUrl
+          ? fetchUsdEurRate(exchangeRateUrl).catch((error: unknown) => {
+              this.trace("exchange-rate:error", error);
+              return this.state.pricingSummary.money.eurRate;
+            })
+          : Promise.resolve(null),
       ]);
       const { source: crnSource } = crnList;
       const crns = this.state.confidential
@@ -3019,6 +3081,7 @@ export class SponsorRelayController {
         pricingSummary: {
           ...this.state.pricingSummary,
           pricing: pricingSummary.pricing,
+          money: { ...this.state.pricingSummary.money, eurRate },
         },
         balance,
         crns,

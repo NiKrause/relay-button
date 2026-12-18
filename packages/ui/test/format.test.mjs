@@ -33,3 +33,20 @@ test('formatElapsed renders minutes and zero-padded seconds', async () => {
   assert.equal(formatElapsed(75_000), '1:15')
   assert.equal(formatElapsed(600_000), '10:00')
 })
+
+test('formatMoney keeps four decimals under ten cents and two above', async () => {
+  const { formatMoney } = await import('../dist/shared/index.js')
+  assert.equal(formatMoney(0.342, 'USD'), '$0.34')
+  assert.equal(formatMoney(10.4, 'USD'), '$10.40')
+  assert.equal(formatMoney(0.01425, 'USD'), '$0.0143')
+  assert.equal(formatMoney(0.29, 'EUR'), '€0.29')
+  assert.equal(formatMoney(0, 'USD'), '$0.00')
+  assert.equal(formatMoney(null, 'USD'), '-')
+})
+
+test('formatCreditsInMoney shows dollars, euros only with a figure, and nothing without dollars', async () => {
+  const { formatCreditsInMoney } = await import('../dist/shared/index.js')
+  assert.equal(formatCreditsInMoney(0.342, 0.2907), ' (≈ $0.34 · €0.29)')
+  assert.equal(formatCreditsInMoney(0.342, null), ' (≈ $0.34)')
+  assert.equal(formatCreditsInMoney(null, 0.29), '')
+})

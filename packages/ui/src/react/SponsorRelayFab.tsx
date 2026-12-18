@@ -6,6 +6,7 @@ import {
   resolveSourceUrl,
   formatDateTime,
   formatNumber,
+  formatCreditsInMoney,
   formatTierSpecLabel,
   joinMappedPorts,
   joinRequiredPortForwards,
@@ -1426,10 +1427,18 @@ export function SponsorRelayFab(props: SponsorRelayProps) {
               <div>
                 {formatNumber(state.pricingSummary.availableCredits, 0)} credits
                 available
+                {formatCreditsInMoney(
+                  state.pricingSummary.money.availableUsd,
+                  state.pricingSummary.money.availableEur,
+                )}
               </div>
               <div>
                 {formatNumber(state.pricingSummary.requiredCredits, 0)} credits
                 required
+                {formatCreditsInMoney(
+                  state.pricingSummary.money.requiredUsd,
+                  state.pricingSummary.money.requiredEur,
+                )}
               </div>
               <div>{state.rootfsHealth.label}</div>
               <div>
