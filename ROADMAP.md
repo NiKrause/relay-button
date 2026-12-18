@@ -1,5 +1,40 @@
 # Roadmap
 
+## 0.13.2 — credits in dollars and euros, with the source of each figure
+
+**`@le-space/ui`: `pricingSummary.money`.** Aleph prices in credits, and the
+panel showed credits only: a person could not judge whether a relay costs
+cents or euros a day. `state.pricingSummary.money` now carries the required
+and the available credits in US dollars and in euros, and the place each
+number comes from: Aleph's pricing aggregate (`pricingSource`), the ratio of
+credits to dollars (`creditsPerUsd`, `creditsPerUsdSource`) and the rate used
+for euros (`eurRate`: the rate, its day and the address it was read at). The
+panels of `SponsorRelayFab` show the figures after the credits, as
+`(≈ $0.34 · €0.29)`.
+
+1,000,000 credits are one US dollar. Aleph's API has no field for that ratio,
+so it is a constant, with a link to the line in Aleph's own command-line tool
+that states it.
+
+The euro rate is read in the same refresh as the prices, from
+`exchangeRateUrl` (new prop; by default the ECB reference rate at
+`https://api.frankfurter.dev`). `null` or an empty string asks nobody, and
+the summary carries dollars only. A failed read is not an error: the euro
+fields stay `null`, or keep the last rate read. A page with a
+Content-Security-Policy has to allow that host in `connect-src`.
+
+**`@le-space/browser`: `money`.** What the summary is made of, for a host
+that draws its own panel: `creditsToUsd`, `usdToEur`, `fetchUsdEurRate`,
+`parseUsdEurRate`, `pricingSourceUrl`, `CREDITS_PER_USD` and its source.
+
+**Reusable deploy workflow.** `aleph-rootfs-build-publish-deploy.yml` waits
+until Aleph's 2n6.me gateway reports the route of a new VM as active
+(`two_n6_route_wait_seconds`, default 600) and probes a required address
+that did not answer again (`probe_retry_window_ms`, `probe_retry_interval_ms`).
+While the route is not active yet, the `proxy-wss` probe warns and does not
+fail the run. Before, a deploy was red although the VM answered on every
+other path.
+
 ## 0.13.1 — a second window leaves a running build alone
 
 **`@le-space/sealed-image`: `build-lock`.** An app notes the builder it
