@@ -35,6 +35,21 @@ While the route is not active yet, the `proxy-wss` probe warns and does not
 fail the run. Before, a deploy was red although the VM answered on every
 other path.
 
+**Deploys: a node that refuses says so, and nodes nobody measured come
+last** (#280; this section was written before it was merged and named it
+only afterwards). A compute node that has no room for a VM now ends the wait
+on it: since aleph-vm 2.2.0 an execution carries an `allocation` block, and
+`describeRuntimeAvailability` (`@le-space/core`) reports a failed one as
+`allocation-failed`, with the node's code and sentence. `waitForVmRuntime`
+stops on the codes aleph-vm documents as final for that node
+(`insufficient_capacity`, `unsupported`) and keeps waiting on the others.
+When no candidate had room, the deploy fails with `DeployCapacityError`
+(`@le-space/node`), which names the size, and `gh-runner up` says so in one
+line. `filterDeployableCrns` and `rankCandidateCrns` put nodes that reported
+a version and their usage first; most entries of the list are ones its
+poller never reached, and three of them had been tried first in a failed
+deploy.
+
 ## 0.13.1 — a second window leaves a running build alone
 
 **`@le-space/sealed-image`: `build-lock`.** An app notes the builder it
