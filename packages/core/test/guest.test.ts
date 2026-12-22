@@ -181,7 +181,7 @@ test("configureOrbitdbRelaySetup posts bootstrap key material to the guest", asy
   assert.match(body, /"no_start":true/);
 });
 
-test("configureOrbitdbRelaySetup asks for raw IPv6 only when told to", async () => {
+test("configureOrbitdbRelaySetup passes a word on raw IPv6 on, and says nothing without one", async () => {
   const bodyOf = async (announcePublicIpv6?: boolean) => {
     let body = "";
     await configureOrbitdbRelaySetup({
@@ -200,8 +200,8 @@ test("configureOrbitdbRelaySetup asks for raw IPv6 only when told to", async () 
   };
 
   assert.equal((await bodyOf(true)).announce_public_ipv6, true);
-  // Off is said by leaving the field out: older guests read no such field.
-  assert.ok(!("announce_public_ipv6" in (await bodyOf(false))));
+  // Off has to be said: a guest left without a word listens on IPv6.
+  assert.equal((await bodyOf(false)).announce_public_ipv6, false);
   assert.ok(!("announce_public_ipv6" in (await bodyOf())));
 });
 

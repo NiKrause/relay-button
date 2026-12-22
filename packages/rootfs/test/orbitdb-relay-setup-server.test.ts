@@ -253,30 +253,34 @@ const RECORD_RUNTIME = {
 };
 const BODY = { public_ipv4: "1.2.3.4", public_ipv6: "2001:db8::5", tcp_port: 24010, ws_port: 24011 };
 
-test("raw IPv6 is switched on by a JSON true only, in the body and in the pulled record", async () => {
-  const flag = "--announce-public-ipv6";
+test("the deployer's word on raw IPv6 reaches the configure script, and only a JSON boolean is one", async () => {
+  const on = "--announce-public-ipv6";
+  const off = "--no-announce-public-ipv6";
+  const said = (args: string[] | null) => (args ?? []).filter((arg) => arg === on || arg === off);
 
-  const off = await configureArgs({ record: { runtime: RECORD_RUNTIME }, body: BODY });
-  assert.equal(off.status, 200);
-  assert.ok(!off.fromRecord?.includes(flag));
-  assert.ok(!off.fromBody?.includes(flag));
-  // The address alone does not switch it on: it is passed as before.
-  assert.ok(off.fromBody?.includes("--public-ipv6"));
+  // Nothing said: the image's own setting stands, which is on.
+  const silent = await configureArgs({ record: { runtime: RECORD_RUNTIME }, body: BODY });
+  assert.equal(silent.status, 200);
+  assert.deepEqual(said(silent.fromRecord), []);
+  assert.deepEqual(said(silent.fromBody), []);
+  assert.ok(silent.fromBody?.includes("--public-ipv6"));
 
-  const on = await configureArgs({
-    record: { runtime: { ...RECORD_RUNTIME, announcePublicIpv6: true } },
-    body: { ...BODY, announce_public_ipv6: true },
-  });
-  assert.equal(on.status, 200);
-  assert.ok(on.fromRecord?.includes(flag));
-  assert.ok(on.fromBody?.includes(flag));
+  for (const [value, flag] of [[true, on], [false, off]] as const) {
+    const told = await configureArgs({
+      record: { runtime: { ...RECORD_RUNTIME, announcePublicIpv6: value } },
+      body: { ...BODY, announce_public_ipv6: value },
+    });
+    assert.equal(told.status, 200);
+    assert.deepEqual(said(told.fromRecord), [flag]);
+    assert.deepEqual(said(told.fromBody), [flag]);
+  }
 
-  for (const value of ["true", 1, "1", false, null]) {
+  for (const value of ["false", "true", 0, 1, null]) {
     const other = await configureArgs({
       record: { runtime: { ...RECORD_RUNTIME, announcePublicIpv6: value } },
       body: { ...BODY, announce_public_ipv6: value },
     });
-    assert.ok(!other.fromRecord?.includes(flag), JSON.stringify(value));
-    assert.ok(!other.fromBody?.includes(flag), JSON.stringify(value));
+    assert.deepEqual(said(other.fromRecord), [], JSON.stringify(value));
+    assert.deepEqual(said(other.fromBody), [], JSON.stringify(value));
   }
 });

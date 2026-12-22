@@ -152,24 +152,22 @@ In deploy mode, the action can:
 ### Raw IPv6 for an `orbitdb-relay`
 
 An Aleph VM has an IPv6 address of its own, routed to it without port mapping.
-Whether a new connection from outside reaches the relay's ports there is up
-to the node: the node software opens the forwarded ports for IPv4 only, and
-for IPv6 the node operator's own firewall decides. On some nodes only 22 and
-443 arrive, on others every port does.
+An `orbitdb-relay` listens on IPv6 and announces that address on its guest
+ports (9091 TCP, 9092 WebSocket with its AutoTLS certificate, 9093 and 9094
+UDP); the five-digit host ports exist for IPv4 only. Its registration lists
+the AutoTLS WebSocket address among the browser addresses.
 
-So an `orbitdb-relay` stays off raw IPv6 by default: it does not listen on
-IPv6 and announces no address on the VM's IPv6. Browsers reach it over IPv6
-through the proxy name on 443 all the same.
-
-`announce_public_ipv6: true` switches it on for one deploy. The relay then
-listens on IPv6 and announces the VM's IPv6 address on its guest ports
-(9091 TCP, 9092 WebSocket with its AutoTLS certificate, 9093 and 9094 UDP);
-the five-digit host ports exist for IPv4 only. The input needs `crn_hash`,
-and the action refuses it without one or for another profile: it is for a
-node somebody has measured. GitHub-hosted runners have no IPv6, so the deploy
+Whether a new connection from outside reaches those ports is up to the node:
+the node software opens the forwarded ports for IPv4 only, and for IPv6 the
+node operator's own firewall decides. On some nodes every port arrives, on
+others only 22 and 443. GitHub-hosted runners have no IPv6, so the deploy
 cannot check these addresses itself and reports them as not checked.
 
-A relay brought back with `relay-reconfigure` is off raw IPv6 again.
+On a node that drops them, the addresses are dead ones: a browser tries them
+and waits before it falls back to the others. `announce_public_ipv6: false`
+keeps the relay off raw IPv6 for that deploy. It then neither listens on IPv6
+nor announces an address on the VM's IPv6, and browsers reach it over IPv6
+through the proxy name on 443 only. `crn_hash` names the node a deploy goes to.
 
 ### Confidential deploys
 

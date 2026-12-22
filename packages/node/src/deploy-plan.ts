@@ -71,7 +71,10 @@ export interface DeployPlan {
   metadataTimeoutMs: number;
   configureTimeoutMs: number;
   enableCaddyProxy: boolean;
-  /** orbitdb-relay only: raw IPv6 on the relay's own ports, for a node known to pass it. */
+  /**
+   * orbitdb-relay only: the relay listens on IPv6 and announces the VM's own
+   * IPv6 address. On unless switched off, for a node that drops inbound IPv6.
+   */
   announcePublicIpv6: boolean;
   autoConfigure: boolean;
   verifyReachability: boolean;
@@ -279,22 +282,6 @@ export function parseDeployPlan(
   const requiredPorts = parseRequiredPorts(env);
   const ucanStoreBootstrapPackage = parseUcanStoreBootstrapPackage(env);
 
-  // Whether inbound IPv6 reaches a relay's ports is a property of the node
-  // (#284), so asking for raw IPv6 only makes sense on a node somebody chose.
-  const announcePublicIpv6 = booleanEnv("ALEPH_VM_ANNOUNCE_PUBLIC_IPV6", false, env);
-  if (announcePublicIpv6) {
-    if (optionalEnv("ALEPH_VM_PROFILE", "uc-go-peer", env) !== "orbitdb-relay") {
-      throw new Error(
-        "ALEPH_VM_ANNOUNCE_PUBLIC_IPV6 is for the orbitdb-relay profile only.",
-      );
-    }
-    if (!optionalEnv("ALEPH_VM_CRN_HASH", "", env).trim()) {
-      throw new Error(
-        "ALEPH_VM_ANNOUNCE_PUBLIC_IPV6 needs ALEPH_VM_CRN_HASH: name the node that is known to pass inbound IPv6.",
-      );
-    }
-  }
-
   return {
     profile: optionalEnv("ALEPH_VM_PROFILE", "uc-go-peer", env),
     adminDid:
@@ -371,7 +358,7 @@ export function parseDeployPlan(
       env,
     ),
     enableCaddyProxy: booleanEnv("ALEPH_VM_ENABLE_CADDY_PROXY", false, env),
-    announcePublicIpv6,
+    announcePublicIpv6: booleanEnv("ALEPH_VM_ANNOUNCE_PUBLIC_IPV6", true, env),
     autoConfigure: booleanEnv("ALEPH_VM_AUTO_CONFIGURE", true, env),
     verifyReachability: booleanEnv("ALEPH_VM_VERIFY_REACHABILITY", true, env),
     preserveFailedDeployment: booleanEnv(

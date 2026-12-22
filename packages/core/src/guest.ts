@@ -319,8 +319,9 @@ export async function configureOrbitdbRelaySetup(args: {
   bootstrapOwnerAuthorizationBase64?: string | null;
   bootstrapRegistrationId?: string | null;
   /**
-   * Have the relay listen on IPv6 and announce the VM's own IPv6 address on
-   * its guest ports. Only for a node known to pass inbound IPv6; off otherwise.
+   * Whether the relay listens on IPv6 and announces the VM's own IPv6 address
+   * on its guest ports. Left out, the guest decides, and it does. `false` keeps
+   * it off, for a node that drops inbound IPv6 to those ports.
    */
   announcePublicIpv6?: boolean;
   noStart?: boolean;
@@ -352,7 +353,10 @@ export async function configureOrbitdbRelaySetup(args: {
     bootstrap_owner_authorization_b64:
       args.bootstrapOwnerAuthorizationBase64 ?? undefined,
     bootstrap_registration_id: args.bootstrapRegistrationId ?? undefined,
-    announce_public_ipv6: args.announcePublicIpv6 === true ? true : undefined,
+    announce_public_ipv6:
+      typeof args.announcePublicIpv6 === "boolean"
+        ? args.announcePublicIpv6
+        : undefined,
     no_start: args.noStart === true ? true : undefined,
   };
 

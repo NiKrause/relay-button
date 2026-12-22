@@ -164,9 +164,9 @@ inputs:
     required: false
     default: 'false'
   announce_public_ipv6:
-    description: orbitdb-relay only, and only with crn_hash. Have the relay listen on IPv6 and announce the VM's own IPv6 address, for a node known to pass inbound IPv6
+    description: orbitdb-relay only. The relay listens on IPv6 and announces the VM's own IPv6 address. Set to false for a node that drops inbound IPv6 to the relay's ports
     required: false
-    default: 'false'
+    default: 'true'
   auto_configure:
     description: Configure the uc-go-peer guest over the temporary setup endpoint after deployment
     required: false

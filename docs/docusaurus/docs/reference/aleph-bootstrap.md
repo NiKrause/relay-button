@@ -59,12 +59,12 @@ in `multiaddrs` and omits the duplicate `browserMultiaddrs` array. The list
 holds the best public browser-dialable candidates, at most three per transport,
 followed by two addresses a server can dial by IP: plain TCP and QUIC.
 
-An `orbitdb-relay` that announces its own IPv6 address lists one more: its
-secure WebSocket on that address (`/ip6/<address>/tcp/<guest port>/tls/sni/<name>.libp2p.direct/ws`).
+An `orbitdb-relay` lists one more: its secure WebSocket on the VM's own IPv6
+address (`/ip6/<address>/tcp/<guest port>/tls/sni/<name>.libp2p.direct/ws`).
 The three WebSocket places go to the proxy name over IPv4 and IPv6 and to the
 IPv4 AutoTLS address, and this is the only way in that needs neither IPv4 nor
-the proxy. A relay announces it only where the deploy switched raw IPv6 on
-(`announce_public_ipv6`, see the [GitHub Action](./github-action.md)).
+the proxy. A relay kept off raw IPv6 (`announce_public_ipv6: false`, see the
+[GitHub Action](./github-action.md)) does not announce it and lists the three.
 
 The registration payload stores:
 

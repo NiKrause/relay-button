@@ -1,32 +1,37 @@
 # Roadmap
 
-## 0.13.3 — a deploy can switch an orbitdb-relay's own IPv6 address on
+## 0.13.3 — an orbitdb-relay is on IPv6 again, on its own address
 
-Since 0.12.8 an orbitdb-relay keeps off raw IPv6, because inbound IPv6 did
-not reach its ports on the nodes measured then. That is a property of the
-node, not of Aleph (#284): the node software opens forwarded ports for IPv4
-only, and for IPv6 the node operator's firewall decides. On
+Since 0.12.8 an orbitdb-relay kept off raw IPv6, because inbound IPv6 did not
+reach its ports on the nodes measured then. That is a property of the node,
+not of Aleph (#284): the node software opens forwarded ports for IPv4 only,
+and for IPv6 the node operator's firewall decides. On
 `dv5dla.deepvalley.cloud` every port tried reached the guest on 2026-12-22.
 
-**A switch per deploy.** `announce_public_ipv6` (action input;
-`ALEPH_VM_ANNOUNCE_PUBLIC_IPV6` for the CLI; `vm_announce_public_ipv6` in the
-reusable and the publish workflow, which now also takes `vm_crn_hash`) has the
-relay listen on IPv6 and announce the VM's IPv6 address on its guest ports,
-the AutoTLS WebSocket address among them. It needs a named node and is
-refused without `crn_hash`. Off by default, as before. In the guest it is
-`orbitdb-relay-configure.sh --announce-public-ipv6`, set from
-`announce_public_ipv6` in the `/configure` payload or
-`runtime.announcePublicIpv6` in the pulled record
-(`configureOrbitdbRelaySetup({ announcePublicIpv6 })` in `@le-space/core`).
+**On by default.** The relay listens on IPv6 again and announces the VM's
+IPv6 address on its guest ports, the AutoTLS WebSocket address among them:
+the one way in that needs neither IPv4 nor the proxy. That holds for every
+way of deploying it, the widget included, once the image is this one.
 
 **A place in the registration.** A registration lists at most three WebSocket
 addresses, and the proxy name and the IPv4 AutoTLS address fill them. The
 secure WebSocket on the relay's own IPv6 address now gets a fourth place, so
-a browser that has not reached the relay yet can learn it. Registrations of
-relays that stay off raw IPv6 do not change.
+a browser that has not reached the relay yet can learn it.
 
-Not in this release: measuring the node instead of naming it (#284), and the
-widget, which deploys with raw IPv6 off.
+**A switch to keep it off.** On a node that drops inbound IPv6 to the relay's
+ports, these addresses are dead ones, and the deploy cannot tell: GitHub
+runners have no IPv6. `announce_public_ipv6: false` (action input;
+`ALEPH_VM_ANNOUNCE_PUBLIC_IPV6=false` for the CLI; `vm_announce_public_ipv6`
+in the reusable and the publish workflow, which now also takes `vm_crn_hash`)
+keeps a relay off raw IPv6, and its registration is then the one from before.
+In the guest it is `orbitdb-relay-configure.sh --no-announce-public-ipv6`,
+set from `announce_public_ipv6` in the `/configure` payload or
+`runtime.announcePublicIpv6` in the pulled record
+(`configureOrbitdbRelaySetup({ announcePublicIpv6: false })` in
+`@le-space/core`).
+
+Not in this release: finding out by measurement whether a node passes IPv6
+(#284). `uc-go-peer` is unchanged.
 
 ## 0.13.2 — credits in dollars and euros, with the source of each figure
 

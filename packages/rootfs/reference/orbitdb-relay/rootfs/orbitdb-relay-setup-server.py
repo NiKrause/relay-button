@@ -317,6 +317,22 @@ def _fresh_metadata_payload() -> tuple[dict | None, str | None]:
     return None, None
 
 
+def _announce_public_ipv6_args(value: object) -> list[str]:
+    """The configure.sh argument for a deployer's word on raw IPv6.
+
+    The relay listens on IPv6 and announces its own IPv6 address unless told
+    otherwise: on a node that drops inbound IPv6 to the relay's ports those
+    addresses are dead ones (#284). A JSON false keeps it off, a JSON true says
+    on, and anything else, an absent field included, leaves the image's own
+    setting, which is on.
+    """
+    if value is True:
+        return ["--announce-public-ipv6"]
+    if value is False:
+        return ["--no-announce-public-ipv6"]
+    return []
+
+
 def _build_configure_args_from_record(record: dict) -> list[str]:
     """Map an Aleph bootstrap config record onto configure.sh arguments.
 
@@ -360,11 +376,7 @@ def _build_configure_args_from_record(record: dict) -> list[str]:
     public_ipv6 = str(runtime.get("publicIpv6") or "").strip()
     if public_ipv6:
         args.extend(["--public-ipv6", public_ipv6])
-    # Raw IPv6 on the relay's own ports is the deployer's call, per deploy: it
-    # works on a node that passes inbound IPv6 and is a dead address on one
-    # that does not (#284). Only a JSON true switches it on.
-    if runtime.get("announcePublicIpv6") is True:
-        args.append("--announce-public-ipv6")
+    args.extend(_announce_public_ipv6_args(runtime.get("announcePublicIpv6")))
 
     proxy_hostname = _validate_proxy_hostname(runtime.get("proxyUrl"))
     if proxy_hostname:
@@ -687,8 +699,7 @@ class Handler(BaseHTTPRequestHandler):
             bootstrap_owner_authorization_b64 = payload.get("bootstrap_owner_authorization_b64")
             bootstrap_registration_id = payload.get("bootstrap_registration_id")
             no_start = bool(payload.get("no_start"))
-            # As runtime.announcePublicIpv6 in the pulled record: a JSON true only.
-            announce_public_ipv6 = payload.get("announce_public_ipv6") is True
+            announce_public_ipv6 = _announce_public_ipv6_args(payload.get("announce_public_ipv6"))
             args = [
                 CONFIGURE_SCRIPT,
                 "--public-ipv4",
@@ -730,8 +741,7 @@ class Handler(BaseHTTPRequestHandler):
                 )
             if bootstrap_registration_id is not None:
                 args.extend(["--bootstrap-registration-id", str(bootstrap_registration_id)])
-            if announce_public_ipv6:
-                args.append("--announce-public-ipv6")
+            args.extend(announce_public_ipv6)
             if no_start:
                 args.append("--no-start")
         except ValueError as error:

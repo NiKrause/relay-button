@@ -219,7 +219,7 @@ def own_ipv6_secure_websocket(values: list[str]) -> str | None:
     IPv4 AutoTLS address fill the WebSocket places, and a browser that has not
     reached the relay yet knows no address the registration leaves out (#284).
     This one is the only way in that needs neither IPv4 nor the proxy. A relay
-    announces it only where the deploy switched raw IPv6 on.
+    kept off raw IPv6 does not announce it, and lists what it listed before.
     """
     for addr in values:
         parts = split_multiaddr(addr)

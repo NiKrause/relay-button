@@ -21,22 +21,25 @@ RELAY_WS_LISTEN_PORT="${RELAY_WS_LISTEN_PORT:-${CADDY_UPSTREAM_WSS_PORT}}"
 RELAY_WEBRTC_LISTEN_PORT="${RELAY_WEBRTC_LISTEN_PORT:-9093}"
 RELAY_QUIC_LISTEN_PORT="${RELAY_QUIC_LISTEN_PORT:-9094}"
 AUTOTLS_REFRESH_SERVICE="${AUTOTLS_REFRESH_SERVICE:-orbitdb-relay-autotls-refresh.service}"
-# The VM's own IPv6 address is routed to it without NAT, and whether a new
-# connection from outside reaches the relay's ports depends on the node. The
+# The VM's own IPv6 address is routed to it without NAT and without port
+# mapping, so the relay listens on IPv6 and announces that address on its
+# guest ports, the AutoTLS WebSocket among them. It is the one way in that
+# needs neither IPv4 nor the 2n6 proxy.
+#
+# Whether a new connection from outside arrives there depends on the node. The
 # node software adds a rule per forwarded port for IPv4 only; for IPv6 it is
 # the node operator's own firewall that decides (#284). Measured:
+# - dv5dla.deepvalley.cloud, 2026-12-22, from outside: every port tried reached
+#   the guest.
 # - vm4.alephvision.eu, 2026-11-15, from inside a running relay: it listened on
 #   [::]:9091 and [::]:9092, and tcpdump on ens3 saw IPv6 SYNs for 22 and 443
 #   arrive while those for 9090, 9091 and 9092 never did.
-# - dv5dla.deepvalley.cloud, 2026-12-22, from outside: every port tried reached
-#   the guest.
 # GitHub runners have no IPv6, so the deploy probe reports these addresses as
-# "not checked" and never catches a node that drops them. Announcing them there
-# only sends IPv6 peers to dead addresses first, so the relay neither announces
-# nor listens on raw IPv6 unless the deploy asks for it (--announce-public-ipv6),
-# for a node known to pass it. Browsers reach the relay over IPv6 through the
-# 2n6 proxy (/dns6/... on 443) either way.
-ANNOUNCE_PUBLIC_IPV6="${ANNOUNCE_PUBLIC_IPV6:-0}"
+# "not checked" and does not catch a node that drops them. On such a node the
+# addresses are dead ones, and a deploy can keep the relay off raw IPv6
+# (--no-announce-public-ipv6). Browsers reach it over IPv6 through the 2n6
+# proxy (/dns6/... on 443) either way.
+ANNOUNCE_PUBLIC_IPV6="${ANNOUNCE_PUBLIC_IPV6:-1}"
 BOOTSTRAP_REFRESH_TIMER="${BOOTSTRAP_REFRESH_TIMER:-orbitdb-relay-bootstrap-refresh.timer}"
 BOOTSTRAP_REFRESH_SERVICE="${BOOTSTRAP_REFRESH_SERVICE:-orbitdb-relay-bootstrap-refresh.service}"
 BOOTSTRAP_DEREGISTER_SERVICE="${BOOTSTRAP_DEREGISTER_SERVICE:-orbitdb-relay-bootstrap-deregister.service}"
@@ -76,7 +79,7 @@ Usage:
     [--bootstrap-owner-address <0x…>] \
     [--bootstrap-owner-authorization-b64 <base64>] \
     [--bootstrap-registration-id <id>] \
-    [--announce-public-ipv6] \
+    [--announce-public-ipv6 | --no-announce-public-ipv6] \
     [--no-start]
 
 Writes VITE_APPEND_ANNOUNCE for the externally assigned Aleph host ports,
@@ -261,6 +264,10 @@ while [ "$#" -gt 0 ]; do
       ;;
     --announce-public-ipv6)
       ANNOUNCE_PUBLIC_IPV6=1
+      shift
+      ;;
+    --no-announce-public-ipv6)
+      ANNOUNCE_PUBLIC_IPV6=0
       shift
       ;;
     --no-start)

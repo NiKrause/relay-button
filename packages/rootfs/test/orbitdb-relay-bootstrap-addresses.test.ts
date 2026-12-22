@@ -304,7 +304,7 @@ test("attempt_publish with the server limit at 0 posts the browser addresses alo
   assert.deepEqual(out.content.relayProof.payload.multiaddrs, [PROXY_V4]);
 });
 
-// A relay on a node that passes inbound IPv6, deployed with raw IPv6 on (#284).
+// A relay that announces its own IPv6 address, as it does unless kept off it (#284).
 const AUTOTLS_V6 = `/ip6/2a0e:97c0:3e3:2b2::1/tcp/9092/tls/sni/${HOST}/ws/p2p/${PEER}`;
 const PLAIN_WS_V6 = `/ip6/2a0e:97c0:3e3:2b2::1/tcp/9092/ws/p2p/${PEER}`;
 const TCP_V6 = `/ip6/2a0e:97c0:3e3:2b2::1/tcp/9091/p2p/${PEER}`;
@@ -317,7 +317,7 @@ test("the secure WebSocket on the relay's own IPv6 address gets a place beside t
   assert.deepEqual(list, [PROXY_V4, PROXY_V6, AUTOTLS, AUTOTLS_V6, TCP, QUIC]);
 });
 
-test("a relay without an IPv6 address of its own lists what it listed before", async () => {
+test("a relay kept off raw IPv6 lists what it listed before", async () => {
   // A plain WebSocket on IPv6 is not a way in from an https page.
   const [, browserSelected] = await published([TCP], [PROXY_V4, PROXY_V6, AUTOTLS, PLAIN_WS, PLAIN_WS_V6]);
   assert.deepEqual(browserSelected, [PROXY_V4, PROXY_V6, AUTOTLS]);

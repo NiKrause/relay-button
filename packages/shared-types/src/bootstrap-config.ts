@@ -8,8 +8,9 @@ export interface VmBootstrapConfigRuntime {
   publicIpv4: string
   publicIpv6?: string | null
   /**
-   * Have an orbitdb-relay listen on IPv6 and announce `publicIpv6` on its guest
-   * ports. Only for a node known to pass inbound IPv6; absent means off.
+   * Whether an orbitdb-relay listens on IPv6 and announces `publicIpv6` on its
+   * guest ports. Absent, the guest decides, and it does; `false` keeps it off,
+   * for a node that drops inbound IPv6 to those ports.
    */
   announcePublicIpv6?: boolean
   proxyUrl?: string | null

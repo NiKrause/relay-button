@@ -133,9 +133,9 @@ on:
         default: ""
         type: string
       vm_announce_public_ipv6:
-        description: orbitdb-relay only, and only with vm_crn_hash. Have the relay listen on IPv6 and announce the VM's own IPv6 address, for a node known to pass inbound IPv6
+        description: orbitdb-relay only. The relay listens on IPv6 and announces the VM's own IPv6 address. Switch off for a node that drops inbound IPv6 to the relay's ports
         required: false
-        default: false
+        default: true
         type: boolean
       vm_placement_strategy:
         description: scheduler or manual CRN selection strategy
