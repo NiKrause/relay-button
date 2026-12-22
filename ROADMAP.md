@@ -30,6 +30,15 @@ set from `announce_public_ipv6` in the `/configure` payload or
 (`configureOrbitdbRelaySetup({ announcePublicIpv6: false })` in
 `@le-space/core`).
 
+**A browser without IPv4, to test with** (#285). The runner action
+(`aleph-playwright-runner`) takes `ipv6_only_browser: true` and then starts a
+second browser server on the runner VM, in a network namespace with an IPv6
+route and no IPv4 address; its endpoint is the output `ipv6_only_ws_endpoint`.
+`playwright-runner-live-validation.yml` uses it with `ipv6_only` and
+`relay_multiaddrs`: it proves the cut from inside a page, then dials each
+relay address on its own and reports how far it got. The runner's proxy asks
+for the Bearer credential on every path, `/version` included.
+
 Not in this release: finding out by measurement whether a node passes IPv6
 (#284). `uc-go-peer` is unchanged.
 
