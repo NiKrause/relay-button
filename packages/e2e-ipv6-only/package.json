@@ -1,0 +1,27 @@
+{
+	"name": "@le-space/e2e-ipv6-only",
+	"version": "0.0.0",
+	"private": true,
+	"description": "Live check: a browser with no IPv4 at all reaches a relay over IPv6, measured from an Aleph VM.",
+	"license": "MIT",
+	"type": "module",
+	"scripts": {
+		"build": "node --check ./src/verdict.ts && node --check ./src/run.ts",
+		"test": "node --test ./test/verdict.test.ts",
+		"test:browser": "node --test ./test/probe-local.test.ts",
+		"live": "node ./src/run.ts"
+	},
+	"devDependencies": {
+		"@chainsafe/libp2p-noise": "^17.0.0",
+		"@chainsafe/libp2p-yamux": "^8.0.1",
+		"@libp2p/circuit-relay-v2": "^4.2.13",
+		"@libp2p/identify": "^4.1.8",
+		"@libp2p/ping": "^3.1.7",
+		"@libp2p/webrtc": "^6.0.32",
+		"@libp2p/websockets": "^10.1.15",
+		"@multiformats/multiaddr": "^13.0.3",
+		"@playwright/test": "1.61.1",
+		"esbuild": "^0.28.2",
+		"libp2p": "^3.3.4"
+	}
+}

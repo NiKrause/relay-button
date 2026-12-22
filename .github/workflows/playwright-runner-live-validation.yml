@@ -7,6 +7,19 @@ on:
         description: Processed Aleph STORE hash for the playwright-runner RootFS
         required: true
         type: string
+      ipv6_only:
+        description: Also start a browser without IPv4 and have it dial the relay below
+        required: false
+        default: false
+        type: boolean
+      relay_multiaddrs:
+        description: >-
+          With ipv6_only: the relay addresses to dial, separated by commas, each ending in /p2p/<peer id>.
+          The proxy name (/dns6/<name>.2n6.me/tcp/443/tls/ws/...) and, where the relay listens on IPv6,
+          its own address (/ip6/<address>/tcp/9092/tls/sni/<name>.libp2p.direct/ws/...)
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: read
@@ -23,6 +36,29 @@ jobs:
       INSTANCE_NAME: playwright-${{ github.repository_owner }}-${{ github.event.repository.name }}-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@v6
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 10.33.0
+
+      - name: Set up Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24.x
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --prefer-offline
+
+      # Before anything is deployed: an instance started for a run that then
+      # has nothing to dial is credits spent on nothing.
+      - name: Require a relay address for the IPv6-only run
+        if: ${{ inputs.ipv6_only && inputs.relay_multiaddrs == '' }}
+        shell: bash
+        run: |
+          echo 'ipv6_only needs relay_multiaddrs: at least the relay proxy name as a multiaddr.' >&2
+          exit 1
 
       - name: Create one-run SSH identity and bearer secret
         shell: bash
@@ -44,6 +80,7 @@ jobs:
           ssh_public_key: ${{ env.PLAYWRIGHT_RUNNER_SSH_PUBLIC_KEY }}
           ssh_private_key_path: ${{ env.PLAYWRIGHT_RUNNER_SSH_KEY }}
           secret: ${{ env.PLAYWRIGHT_RUNNER_SECRET }}
+          ipv6_only_browser: ${{ inputs.ipv6_only }}
 
       - name: Connect Chromium over authenticated WSS
         env:
@@ -65,6 +102,21 @@ jobs:
           await browser.close()
           NODE
 
+      # GitHub's runners have no IPv6, so nothing here travels over it. The
+      # two browsers on the VM do the dialling; this step steers them and
+      # writes down what they report.
+      - name: Dial the relay from a browser without IPv4
+        if: ${{ inputs.ipv6_only }}
+        env:
+          NODE_EXTRA_CA_CERTS: ${{ steps.runner.outputs.ca_cert_path }}
+          WS_ENDPOINT: ${{ steps.runner.outputs.ws_endpoint }}
+          IPV6_ONLY_WS_ENDPOINT: ${{ steps.runner.outputs.ipv6_only_ws_endpoint }}
+          NAMESPACE_EVIDENCE_PATH: ${{ steps.runner.outputs.ipv6_only_evidence_path }}
+          RUNNER_SECRET: ${{ env.PLAYWRIGHT_RUNNER_SECRET }}
+          RELAY_MULTIADDRS: ${{ inputs.relay_multiaddrs }}
+          OUTPUT_PATH: ${{ github.workspace }}/test-results/playwright-runner/ipv6-only.json
+        run: pnpm --filter @le-space/e2e-ipv6-only live
+
       - name: Record validation evidence
         if: always()
         shell: bash
@@ -73,9 +125,11 @@ jobs:
           jq -n \
             --arg instance '${{ steps.runner.outputs.instance_item_hash }}' \
             --arg crn '${{ steps.runner.outputs.crn_hash }}' \
+            --arg crn_name '${{ steps.runner.outputs.crn_name }}' \
+            --arg ipv6 '${{ steps.runner.outputs.ipv6 }}' \
             --arg ws '${{ steps.runner.outputs.ws_endpoint }}' \
             --arg version '1.61.1' \
-            '{instanceHash:$instance,crnHash:$crn,wsEndpoint:$ws,playwrightVersion:$version}' \
+            '{instanceHash:$instance,crnHash:$crn,crnName:$crn_name,ipv6:$ipv6,wsEndpoint:$ws,playwrightVersion:$version}' \
             > test-results/playwright-runner/validation.json
 
       - name: Erase and FORGET exact INSTANCE

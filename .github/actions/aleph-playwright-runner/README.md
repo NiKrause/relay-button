@@ -45,5 +45,37 @@ networking loses the whole run, and the log cannot say which node it was. Pass
 | `runtime_attempts` | `40` | Polls waiting for the CRN to expose runtime networking |
 | `runtime_delay_ms` | `5000` | Delay between those polls |
 
+## A browser without IPv4
+
+`ipv6_only_browser: true` starts a second browser server on the same VM, in a
+network namespace that has an IPv6 route and no IPv4 address at all. The VM
+keeps IPv4, because the run is steered over it; Caddy forwards the path
+`/ipv6-only/` to the second server and asks for the same Bearer credential.
+
+| Output | Meaning |
+| --- | --- |
+| `ipv6_only_ws_endpoint` | Endpoint of the browser server without IPv4 |
+| `ipv6_only_evidence_path` | What the guest measured while cutting IPv4 off, as JSON |
+| `ipv6` | The VM's own IPv6 address, when the node reports one |
+
+The namespace gets its IPv6 as a second address out of the VM's own range
+(`"mode": "routed"` in the evidence). Where a node does not deliver that
+address, the guest rewrites a private address to the VM's own instead
+(`"mode": "nat66"`). The browser has no IPv4 either way; only in the first
+case does it have a public address of its own, which is what its WebRTC
+candidates then show.
+
+Before the browser server starts, `ipv6-only-namespace.sh` checks the cut from
+the shell: the namespace has no IPv4 address and no IPv4 route, a request to an
+IPv4 address fails there and succeeds from the guest, and a name resolves
+through the namespace's own resolver over IPv6. The step fails if any of that
+does not hold.
+
+The packages this needs (`iproute2`, `nftables`, `unbound`) are installed
+when the step runs; the published RootFS does not carry them.
+
+`packages/e2e-ipv6-only` is the run that uses both browsers: it repeats the
+proof from inside a page and then dials a relay from each.
+
 Generate and mask the secret and SSH identity in the consumer workflow. Do not
 store either in the RootFS or artifacts.
