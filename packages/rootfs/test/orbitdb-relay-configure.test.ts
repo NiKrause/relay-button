@@ -22,7 +22,7 @@ const ARGS = [
   "--no-start",
 ];
 
-async function configure(extraEnv: Record<string, string> = {}) {
+async function configure(extraEnv: Record<string, string> = {}, extraArgs: string[] = []) {
   const dir = await mkdtemp(path.join(tmpdir(), "orbitdb-relay-configure-"));
   const envFile = path.join(dir, "orbitdb-relay");
   const env = {
@@ -36,7 +36,7 @@ async function configure(extraEnv: Record<string, string> = {}) {
     CADDYFILE: path.join(dir, "Caddyfile"),
     ...extraEnv,
   };
-  const child = spawn("bash", [CONFIGURE_SCRIPT, ...ARGS], { env });
+  const child = spawn("bash", [CONFIGURE_SCRIPT, ...ARGS, ...extraArgs], { env });
   let stderr = "";
   child.stderr.on("data", (chunk) => (stderr += chunk));
   const code = await new Promise<number | null>((resolve) => child.on("close", resolve));
@@ -55,8 +55,8 @@ async function configure(extraEnv: Record<string, string> = {}) {
 }
 
 test("orbitdb-relay announces no raw IPv6 address and does not listen on IPv6 by default", async () => {
-  // Inbound IPv6 does not reach the relay's ports on Aleph (measured with
-  // tcpdump inside a running relay), so a raw /ip6 address is a dead one.
+  // Whether inbound IPv6 reaches the relay's ports depends on the node (#284):
+  // on one that drops it, a raw /ip6 address is a dead one. Off unless asked for.
   const { announce, values } = await configure();
 
   assert.deepEqual(
@@ -84,6 +84,19 @@ test("ANNOUNCE_PUBLIC_IPV6=1 brings the IPv6 addresses back on the internal port
     ],
   );
   assert.equal(values.get("RELAY_DISABLE_IPV6"), "0");
+});
+
+test("--announce-public-ipv6 is the same switch, for a deploy to set", async () => {
+  // The setup server starts the script with arguments and no environment of
+  // the deployer's, so the variable alone could not be set by a deploy (#284).
+  const flagged = await configure({}, ["--announce-public-ipv6"]);
+  const byVariable = await configure({ ANNOUNCE_PUBLIC_IPV6: "1" });
+
+  assert.deepEqual(flagged.announce, byVariable.announce);
+  assert.equal(flagged.values.get("RELAY_DISABLE_IPV6"), "0");
+  // The guest ports, not the mapped ones: IPv6 is routed, with no port mapping.
+  assert.ok(flagged.announce.includes("/ip6/2001:db8::5/tcp/9092/ws"));
+  assert.ok(!flagged.announce.some((addr) => addr.startsWith("/ip6/") && addr.includes("/24011")));
 });
 
 /** Renders the Caddyfile the guest writes, from the template in the configure script. */

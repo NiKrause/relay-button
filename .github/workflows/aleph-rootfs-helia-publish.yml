@@ -22,6 +22,16 @@ on:
         required: true
         default: false
         type: boolean
+      vm_crn_hash:
+        description: Deploy the VM on this node (CRN hash). Empty lets Aleph choose.
+        required: false
+        default: ""
+        type: string
+      vm_announce_public_ipv6:
+        description: orbitdb-relay only, and only with vm_crn_hash. Have the relay listen on IPv6 and announce the VM's own IPv6 address, for a node known to pass inbound IPv6
+        required: false
+        default: false
+        type: boolean
       confidential:
         description: Deploy as an AMD SEV-SNP confidential instance (needs the CONFIDENTIAL_LUKS_PASSPHRASE secret)
         required: false
@@ -74,6 +84,8 @@ jobs:
       profile: ${{ inputs.profile }}
       publish: ${{ inputs.publish }}
       deploy_vm: ${{ inputs.deploy_vm }}
+      vm_crn_hash: ${{ inputs.vm_crn_hash }}
+      vm_announce_public_ipv6: ${{ inputs.vm_announce_public_ipv6 }}
       confidential: ${{ inputs.confidential }}
       confidential_rootfs_item_hash: ${{ inputs.confidential_rootfs_item_hash }}
       rootfs_contract_path: ${{ inputs.rootfs_contract_path }}

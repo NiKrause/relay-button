@@ -1,5 +1,33 @@
 # Roadmap
 
+## 0.13.3 — a deploy can switch an orbitdb-relay's own IPv6 address on
+
+Since 0.12.8 an orbitdb-relay keeps off raw IPv6, because inbound IPv6 did
+not reach its ports on the nodes measured then. That is a property of the
+node, not of Aleph (#284): the node software opens forwarded ports for IPv4
+only, and for IPv6 the node operator's firewall decides. On
+`dv5dla.deepvalley.cloud` every port tried reached the guest on 2026-12-22.
+
+**A switch per deploy.** `announce_public_ipv6` (action input;
+`ALEPH_VM_ANNOUNCE_PUBLIC_IPV6` for the CLI; `vm_announce_public_ipv6` in the
+reusable and the publish workflow, which now also takes `vm_crn_hash`) has the
+relay listen on IPv6 and announce the VM's IPv6 address on its guest ports,
+the AutoTLS WebSocket address among them. It needs a named node and is
+refused without `crn_hash`. Off by default, as before. In the guest it is
+`orbitdb-relay-configure.sh --announce-public-ipv6`, set from
+`announce_public_ipv6` in the `/configure` payload or
+`runtime.announcePublicIpv6` in the pulled record
+(`configureOrbitdbRelaySetup({ announcePublicIpv6 })` in `@le-space/core`).
+
+**A place in the registration.** A registration lists at most three WebSocket
+addresses, and the proxy name and the IPv4 AutoTLS address fill them. The
+secure WebSocket on the relay's own IPv6 address now gets a fourth place, so
+a browser that has not reached the relay yet can learn it. Registrations of
+relays that stay off raw IPv6 do not change.
+
+Not in this release: measuring the node instead of naming it (#284), and the
+widget, which deploys with raw IPv6 off.
+
 ## 0.13.2 — credits in dollars and euros, with the source of each figure
 
 **`@le-space/ui`: `pricingSummary.money`.** Aleph prices in credits, and the

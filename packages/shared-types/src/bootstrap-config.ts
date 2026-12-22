@@ -7,6 +7,11 @@ export type VmBootstrapConfigSignalType = 'applied'
 export interface VmBootstrapConfigRuntime {
   publicIpv4: string
   publicIpv6?: string | null
+  /**
+   * Have an orbitdb-relay listen on IPv6 and announce `publicIpv6` on its guest
+   * ports. Only for a node known to pass inbound IPv6; absent means off.
+   */
+  announcePublicIpv6?: boolean
   proxyUrl?: string | null
   mappedPorts: Record<string, PortMapping>
 }

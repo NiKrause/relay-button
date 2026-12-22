@@ -318,6 +318,11 @@ export async function configureOrbitdbRelaySetup(args: {
   bootstrapPublisherLibp2pIdentityHex?: string | null;
   bootstrapOwnerAuthorizationBase64?: string | null;
   bootstrapRegistrationId?: string | null;
+  /**
+   * Have the relay listen on IPv6 and announce the VM's own IPv6 address on
+   * its guest ports. Only for a node known to pass inbound IPv6; off otherwise.
+   */
+  announcePublicIpv6?: boolean;
   noStart?: boolean;
   /** Sent as X-Aleph-Setup-Secret; required by guests deployed with a setup marker. */
   setupSecret?: string | null;
@@ -347,6 +352,7 @@ export async function configureOrbitdbRelaySetup(args: {
     bootstrap_owner_authorization_b64:
       args.bootstrapOwnerAuthorizationBase64 ?? undefined,
     bootstrap_registration_id: args.bootstrapRegistrationId ?? undefined,
+    announce_public_ipv6: args.announcePublicIpv6 === true ? true : undefined,
     no_start: args.noStart === true ? true : undefined,
   };
 

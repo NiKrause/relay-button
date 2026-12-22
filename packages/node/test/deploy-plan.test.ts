@@ -61,6 +61,35 @@ test("parseDeployPlan pins placement manually when a CRN hash is supplied", () =
   assert.equal(plan.crnHash, "crn-1");
 });
 
+test("parseDeployPlan takes raw IPv6 for an orbitdb-relay on a named node only", () => {
+  const base = {
+    ALEPH_VM_PRIVATE_KEY: "0xabc",
+    ALEPH_VM_NAME: "orbitdb-relay",
+    ALEPH_VM_SSH_PUBLIC_KEY:
+      "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITest key@example",
+    ALEPH_VM_ROOTFS_ITEM_HASH: "a".repeat(64),
+  };
+  const relay = { ...base, ALEPH_VM_PROFILE: "orbitdb-relay" };
+
+  assert.equal(parseDeployPlan(relay).announcePublicIpv6, false);
+  assert.equal(
+    parseDeployPlan({ ...relay, ALEPH_VM_CRN_HASH: "crn-1", ALEPH_VM_ANNOUNCE_PUBLIC_IPV6: "true" })
+      .announcePublicIpv6,
+    true,
+  );
+  // Whether inbound IPv6 arrives depends on the node, so it has to be named.
+  assert.throws(
+    () => parseDeployPlan({ ...relay, ALEPH_VM_ANNOUNCE_PUBLIC_IPV6: "true" }),
+    /needs ALEPH_VM_CRN_HASH/,
+  );
+  assert.throws(
+    () => parseDeployPlan({ ...base, ALEPH_VM_CRN_HASH: "crn-1", ALEPH_VM_ANNOUNCE_PUBLIC_IPV6: "true" }),
+    /orbitdb-relay profile only/,
+  );
+  // The action passes its default as the word "false", for every profile.
+  assert.equal(parseDeployPlan({ ...base, ALEPH_VM_ANNOUNCE_PUBLIC_IPV6: "false" }).announcePublicIpv6, false);
+});
+
 test("parseDeployPlan parses integer, boolean, and JSON overrides", () => {
   const plan = parseDeployPlan({
     ALEPH_VM_PRIVATE_KEY: "0xabc",

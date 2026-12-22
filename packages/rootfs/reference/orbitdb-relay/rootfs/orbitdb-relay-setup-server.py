@@ -360,6 +360,11 @@ def _build_configure_args_from_record(record: dict) -> list[str]:
     public_ipv6 = str(runtime.get("publicIpv6") or "").strip()
     if public_ipv6:
         args.extend(["--public-ipv6", public_ipv6])
+    # Raw IPv6 on the relay's own ports is the deployer's call, per deploy: it
+    # works on a node that passes inbound IPv6 and is a dead address on one
+    # that does not (#284). Only a JSON true switches it on.
+    if runtime.get("announcePublicIpv6") is True:
+        args.append("--announce-public-ipv6")
 
     proxy_hostname = _validate_proxy_hostname(runtime.get("proxyUrl"))
     if proxy_hostname:
@@ -682,6 +687,8 @@ class Handler(BaseHTTPRequestHandler):
             bootstrap_owner_authorization_b64 = payload.get("bootstrap_owner_authorization_b64")
             bootstrap_registration_id = payload.get("bootstrap_registration_id")
             no_start = bool(payload.get("no_start"))
+            # As runtime.announcePublicIpv6 in the pulled record: a JSON true only.
+            announce_public_ipv6 = payload.get("announce_public_ipv6") is True
             args = [
                 CONFIGURE_SCRIPT,
                 "--public-ipv4",
@@ -723,6 +730,8 @@ class Handler(BaseHTTPRequestHandler):
                 )
             if bootstrap_registration_id is not None:
                 args.extend(["--bootstrap-registration-id", str(bootstrap_registration_id)])
+            if announce_public_ipv6:
+                args.append("--announce-public-ipv6")
             if no_start:
                 args.append("--no-start")
         except ValueError as error:

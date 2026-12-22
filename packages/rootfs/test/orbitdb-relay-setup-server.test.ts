@@ -198,3 +198,85 @@ test("GET /metadata?keep_open=1 leaves the setup server open for the owner autho
   // Not at once: only when METADATA_KEEP_OPEN_SECONDS (0.2 s here) runs out.
   assert.ok(result.shutdownAfter[0] !== null && result.shutdownAfter[0] >= 0.2, JSON.stringify(result));
 });
+
+// What the setup server hands to orbitdb-relay-configure.sh: from a pulled
+// record, and from a POST /configure body (the script itself is not run).
+async function configureArgs(args: {
+  record?: Record<string, unknown>;
+  body?: Record<string, unknown>;
+}): Promise<{ fromRecord: string[] | null; fromBody: string[] | null; status: number | null }> {
+  const dir = await mkdtemp(path.join(tmpdir(), "orbitdb-setup-args-"));
+  try {
+    const keysFile = path.join(dir, "authorized_keys");
+    await writeFile(keysFile, `${SSH_KEY}\n`);
+    const program = `
+import importlib.util, io, json, sys, types
+spec = importlib.util.spec_from_file_location("setup_server", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+record, body = json.loads(sys.argv[2]), json.loads(sys.argv[3])
+result = {"fromRecord": None, "fromBody": None, "status": None}
+if record is not None:
+    result["fromRecord"] = module._build_configure_args_from_record(record)[1:]
+if body is not None:
+    ran = []
+    module.subprocess.run = lambda args, **_: ran.append(args) or types.SimpleNamespace(stdout="", stderr="")
+    module._clear_metadata_state = lambda: None
+    module._generate_metadata_files = lambda: None
+    raw = json.dumps(body).encode()
+    handler = module.Handler.__new__(module.Handler)
+    handler.path = "/configure"
+    handler.headers = {"Content-Length": str(len(raw))}
+    handler.rfile = io.BytesIO(raw)
+    statuses = []
+    handler._send_json = lambda status, payload: statuses.append(status)
+    handler.do_POST()
+    result["status"] = statuses[0] if statuses else None
+    result["fromBody"] = ran[0][1:] if ran else None
+print(json.dumps(result))
+`;
+    const { stdout } = await execFileAsync(
+      PYTHON,
+      ["-c", program, SETUP_SERVER, JSON.stringify(args.record ?? null), JSON.stringify(args.body ?? null)],
+      { env: { ...process.env, AUTHORIZED_KEYS_FILE: keysFile, ENV_FILE: path.join(dir, "env") } },
+    );
+    return JSON.parse(stdout);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+const RECORD_RUNTIME = {
+  publicIpv4: "1.2.3.4",
+  publicIpv6: "2001:db8::5",
+  mappedPorts: { "9091": { host: 24010 }, "9092": { host: 24011 } },
+};
+const BODY = { public_ipv4: "1.2.3.4", public_ipv6: "2001:db8::5", tcp_port: 24010, ws_port: 24011 };
+
+test("raw IPv6 is switched on by a JSON true only, in the body and in the pulled record", async () => {
+  const flag = "--announce-public-ipv6";
+
+  const off = await configureArgs({ record: { runtime: RECORD_RUNTIME }, body: BODY });
+  assert.equal(off.status, 200);
+  assert.ok(!off.fromRecord?.includes(flag));
+  assert.ok(!off.fromBody?.includes(flag));
+  // The address alone does not switch it on: it is passed as before.
+  assert.ok(off.fromBody?.includes("--public-ipv6"));
+
+  const on = await configureArgs({
+    record: { runtime: { ...RECORD_RUNTIME, announcePublicIpv6: true } },
+    body: { ...BODY, announce_public_ipv6: true },
+  });
+  assert.equal(on.status, 200);
+  assert.ok(on.fromRecord?.includes(flag));
+  assert.ok(on.fromBody?.includes(flag));
+
+  for (const value of ["true", 1, "1", false, null]) {
+    const other = await configureArgs({
+      record: { runtime: { ...RECORD_RUNTIME, announcePublicIpv6: value } },
+      body: { ...BODY, announce_public_ipv6: value },
+    });
+    assert.ok(!other.fromRecord?.includes(flag), JSON.stringify(value));
+    assert.ok(!other.fromBody?.includes(flag), JSON.stringify(value));
+  }
+});
