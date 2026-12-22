@@ -161,7 +161,16 @@ export interface ProvisionRelayOptions {
   addressPolicy?: RelayAddressPolicy
   fetch?: typeof fetch
   onDeploymentSubmitted?: () => void
-  onPhase?: (phase: 'wallet-and-manifest-ready' | 'deployment-submitted' | 'instance-resolved' | 'bootstrap-resolved', detail?: string) => void
+  /**
+   * Progress of the provisioning. `instance-alert` is not a step: it reports,
+   * once per distinct text, an error shown inside an instance's accordion
+   * (e.g. `Failed to fetch` while that instance's CRN does not answer). It is
+   * not fatal — see {@link waitForDeploymentUi}.
+   */
+  onPhase?: (
+    phase: 'wallet-and-manifest-ready' | 'deployment-submitted' | 'instance-alert' | 'instance-resolved' | 'bootstrap-resolved',
+    detail?: string,
+  ) => void
 }
 
 export interface ProvisionedRelay {
@@ -733,34 +742,81 @@ export async function waitForDeployableManifest(
   }
 }
 
-async function waitForDeploymentUi(page: Page, instanceName: string, timeoutMs: number): Promise<void> {
-  const outcome = await page.waitForFunction(
-    (expectedName) => {
-      const instance = [...document.querySelectorAll('details')].find(
-        (element) =>
-          element.textContent?.includes(expectedName) && [...element.querySelectorAll('button')].some((button) => button.textContent?.trim() === 'Delete'),
-      )
-      if (instance?.textContent?.includes('Aleph bootstrap registered')) {
-        return { status: 'instance' }
-      }
-      const error = document.querySelector('aside.panel .alert.error')?.textContent?.trim()
-      if (error) return { status: 'error', message: error }
-      const panelText = document.querySelector('aside')?.textContent ?? ''
-      const deployButton = [...document.querySelectorAll('button')].find((button) => button.textContent?.includes('Deploy'))
-      if (panelText.includes('Deployment failed') && !deployButton?.textContent?.includes('Deploying')) {
-        return { status: 'error', message: panelText }
-      }
-      return null
-    },
-    instanceName,
-    { timeout: timeoutMs, polling: 500 },
-  )
-  const result = (await outcome.jsonValue()) as {
-    status?: string
-    message?: string
-  } | null
-  if (result?.status === 'error') {
-    throw new Error(`Relay Button deployment failed: ${result.message}`)
+export interface WaitForDeploymentUiOptions {
+  /**
+   * Called once per distinct text of an error shown inside an instance's
+   * accordion. Such an error does not end the wait.
+   */
+  onInstanceAlert?: (message: string) => void
+}
+
+/**
+ * Wait until the panel shows the deployed instance as registered, or fails.
+ *
+ * Only two things are fatal: the panel's own error (`state.errorText`, which
+ * the controller sets when it gives up — every CRN failed, or Aleph rejected
+ * the message) and the panel reading "Deployment failed" once the deploy
+ * button is no longer "Deploying".
+ *
+ * The Svelte panel renders `.alert.error` in more places than that: each
+ * instance accordion (`<details>`) shows that instance's lookup error, and its
+ * Addresses tab shows a failed address read. Those say one CRN did not answer
+ * one request — `Failed to fetch` while the controller is still waiting on it,
+ * or about to try the next CRN — so they are reported through
+ * `onInstanceAlert` and the wait goes on. Treating them as fatal aborted
+ * deployments that went on to succeed.
+ */
+export async function waitForDeploymentUi(
+  page: Page,
+  instanceName: string,
+  timeoutMs: number,
+  options: WaitForDeploymentUiOptions = {},
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs
+  const reported = new Set<string>()
+  for (;;) {
+    const outcome = await page.waitForFunction(
+      ({ expectedName, alreadyReported }) => {
+        const instance = [...document.querySelectorAll('details')].find(
+          (element) =>
+            element.textContent?.includes(expectedName) && [...element.querySelectorAll('button')].some((button) => button.textContent?.trim() === 'Delete'),
+        )
+        if (instance?.textContent?.includes('Aleph bootstrap registered')) {
+          return { status: 'instance' }
+        }
+        // An alert whose nearest container is an accordion belongs to that
+        // instance; one whose nearest container is the panel is the panel's.
+        const alerts = [...document.querySelectorAll('aside.panel .alert.error')].map((alert) => ({
+          message: alert.textContent?.trim() ?? '',
+          inAccordion: alert.parentElement?.closest('details, aside.panel')?.matches('details') ?? false,
+        }))
+        const panelError = alerts.find((alert) => alert.message && !alert.inAccordion)
+        if (panelError) return { status: 'error', message: panelError.message }
+        const panelText = document.querySelector('aside')?.textContent ?? ''
+        const deployButton = [...document.querySelectorAll('button')].find((button) => button.textContent?.includes('Deploy'))
+        if (panelText.includes('Deployment failed') && !deployButton?.textContent?.includes('Deploying')) {
+          return { status: 'error', message: panelText }
+        }
+        const instanceAlert = alerts.find((alert) => alert.message && alert.inAccordion && !alreadyReported.includes(alert.message))
+        if (instanceAlert) return { status: 'instance-alert', message: instanceAlert.message }
+        return null
+      },
+      { expectedName: instanceName, alreadyReported: [...reported] },
+      { timeout: Math.max(deadline - Date.now(), 1), polling: 500 },
+    )
+    const result = (await outcome.jsonValue()) as {
+      status?: string
+      message?: string
+    } | null
+    if (result?.status === 'instance-alert' && result.message) {
+      reported.add(result.message)
+      options.onInstanceAlert?.(result.message)
+      continue
+    }
+    if (result?.status === 'error') {
+      throw new Error(`Relay Button deployment failed: ${result.message}`)
+    }
+    return
   }
 }
 
@@ -914,7 +970,9 @@ export async function provisionRelay(page: Page, options: ProvisionRelayOptions)
   await driver.deployButton().click()
   options.onDeploymentSubmitted?.()
   options.onPhase?.('deployment-submitted')
-  await waitForDeploymentUi(page, options.instanceName, options.provisionTimeoutMs ?? 32 * 60_000)
+  await waitForDeploymentUi(page, options.instanceName, options.provisionTimeoutMs ?? 32 * 60_000, {
+    onInstanceAlert: (message) => options.onPhase?.('instance-alert', message),
+  })
   const instanceHash = await findAlephInstanceHash({
     ownerAddress: options.accountAddress,
     instanceName: options.instanceName,
