@@ -1,5 +1,24 @@
 # Roadmap
 
+## Unreleased — the widget's bundles are built for the browser again
+
+Every `@le-space/ui` from 0.13.0 to 0.13.3 breaks a Vite app's production
+build: `"isIPv4" is not exported by "__vite-browser-external"`. The widget's
+bundles inline core, browser and aleph-bootstrap. tsup builds for Node unless
+told otherwise, so it took the `node` variant of everything it inlined. Since
+aleph-bootstrap reads multiaddrs (#275), that includes `@chainsafe/is-ip`,
+which imports Node's `net`. It also included the Node variants of
+`uint8arrays`, `multiformats`' sha2 and `@libp2p/crypto`'s ed25519 and
+secp256k1 keys, which import `buffer` and `crypto`. An app polyfilling those
+two built, but ran browserify shims where WebCrypto belongs. Measured in
+simple-todo's main chapter on 2026-12-22.
+
+`build:publish` for `@le-space/ui` now passes `--platform browser`. The
+bundles import only `react`, `react/jsx-runtime` and `viem`.
+`test/browser-bundle.test.mjs` fails a build whose bundles load a Node builtin
+or a package `@le-space/ui` does not declare. The Node tests did not catch it
+before, because Node has `net`.
+
 ## 0.13.3 — an orbitdb-relay is on IPv6 again, on its own address
 
 Since 0.12.8 an orbitdb-relay kept off raw IPv6, because inbound IPv6 did not
