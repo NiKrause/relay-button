@@ -22,7 +22,7 @@ const ARGS = [
   "--no-start",
 ];
 
-async function configure(extraEnv: Record<string, string> = {}) {
+async function configure(extraEnv: Record<string, string> = {}, extraArgs: string[] = []) {
   const dir = await mkdtemp(path.join(tmpdir(), "orbitdb-relay-configure-"));
   const envFile = path.join(dir, "orbitdb-relay");
   const env = {
@@ -36,7 +36,7 @@ async function configure(extraEnv: Record<string, string> = {}) {
     CADDYFILE: path.join(dir, "Caddyfile"),
     ...extraEnv,
   };
-  const child = spawn("bash", [CONFIGURE_SCRIPT, ...ARGS], { env });
+  const child = spawn("bash", [CONFIGURE_SCRIPT, ...ARGS, ...extraArgs], { env });
   let stderr = "";
   child.stderr.on("data", (chunk) => (stderr += chunk));
   const code = await new Promise<number | null>((resolve) => child.on("close", resolve));
@@ -54,36 +54,48 @@ async function configure(extraEnv: Record<string, string> = {}) {
   };
 }
 
-test("orbitdb-relay announces no raw IPv6 address and does not listen on IPv6 by default", async () => {
-  // Inbound IPv6 does not reach the relay's ports on Aleph (measured with
-  // tcpdump inside a running relay), so a raw /ip6 address is a dead one.
+const RAW_IPV6 = [
+  "/ip6/2001:db8::5/tcp/9091",
+  "/ip6/2001:db8::5/tcp/9092/ws",
+  "/ip6/2001:db8::5/udp/9094/quic-v1",
+];
+const rawIpv6 = (announce: string[]) => announce.filter((addr) => addr.startsWith("/ip6/"));
+
+test("orbitdb-relay listens on IPv6 and announces its own IPv6 address on the guest ports", async () => {
   const { announce, values } = await configure();
 
-  assert.deepEqual(
-    announce.filter((addr) => addr.startsWith("/ip6/")),
-    [],
-  );
-  // libp2p announces the global IPv6 of every interface it listens on, so
-  // dropping the announce entries alone would not keep the address out.
-  assert.equal(values.get("RELAY_DISABLE_IPV6"), "1");
-  // The 2n6 proxy is the IPv6 path that works, and stays.
-  assert.ok(announce.includes("/dns6/foo-bar-baz-qux.2n6.me/tcp/443/tls/ws"));
+  // The guest ports, not the mapped ones: IPv6 is routed, with no port mapping.
+  assert.deepEqual(rawIpv6(announce), RAW_IPV6);
+  assert.equal(values.get("RELAY_DISABLE_IPV6"), "0");
   assert.ok(announce.includes("/ip4/1.2.3.4/tcp/24010"));
+  assert.ok(announce.includes("/dns6/foo-bar-baz-qux.2n6.me/tcp/443/tls/ws"));
   assert.equal(values.get("PUBLIC_IPV6"), "2001:db8::5");
 });
 
-test("ANNOUNCE_PUBLIC_IPV6=1 brings the IPv6 addresses back on the internal ports", async () => {
-  const { announce, values } = await configure({ ANNOUNCE_PUBLIC_IPV6: "1" });
+test("--no-announce-public-ipv6 keeps the relay off raw IPv6, for a node that drops it", async () => {
+  // Whether inbound IPv6 reaches the relay's ports depends on the node (#284):
+  // on one that drops it, a raw /ip6 address is a dead one.
+  for (const off of [
+    await configure({}, ["--no-announce-public-ipv6"]),
+    await configure({ ANNOUNCE_PUBLIC_IPV6: "0" }),
+  ]) {
+    assert.deepEqual(rawIpv6(off.announce), []);
+    // libp2p announces the global IPv6 of every interface it listens on, so
+    // dropping the announce entries alone would not keep the address out.
+    assert.equal(off.values.get("RELAY_DISABLE_IPV6"), "1");
+    // The 2n6 proxy is an IPv6 way in on every node, and stays.
+    assert.ok(off.announce.includes("/dns6/foo-bar-baz-qux.2n6.me/tcp/443/tls/ws"));
+    assert.equal(off.values.get("PUBLIC_IPV6"), "2001:db8::5");
+  }
+});
 
-  assert.deepEqual(
-    announce.filter((addr) => addr.startsWith("/ip6/")),
-    [
-      "/ip6/2001:db8::5/tcp/9091",
-      "/ip6/2001:db8::5/tcp/9092/ws",
-      "/ip6/2001:db8::5/udp/9094/quic-v1",
-    ],
-  );
-  assert.equal(values.get("RELAY_DISABLE_IPV6"), "0");
+test("the last word on raw IPv6 wins: a flag over the variable, a later flag over an earlier one", async () => {
+  const on = await configure({ ANNOUNCE_PUBLIC_IPV6: "0" }, ["--announce-public-ipv6"]);
+  assert.deepEqual(rawIpv6(on.announce), RAW_IPV6);
+  assert.equal(on.values.get("RELAY_DISABLE_IPV6"), "0");
+
+  const off = await configure({}, ["--announce-public-ipv6", "--no-announce-public-ipv6"]);
+  assert.deepEqual(rawIpv6(off.announce), []);
 });
 
 /** Renders the Caddyfile the guest writes, from the template in the configure script. */

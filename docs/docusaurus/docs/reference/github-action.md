@@ -67,6 +67,7 @@ Guest access and lifecycle:
 
 - `ssh_public_key`
 - `enable_caddy_proxy`
+- `announce_public_ipv6`
 - `auto_configure`
 - `verify_reachability`
 - `publish_port_forwards`
@@ -147,6 +148,26 @@ In deploy mode, the action can:
 5. optionally call the guest setup endpoint for `uc-go-peer`
 6. collect relay peer and bootstrap metadata
 7. optionally verify mapped ports and proxy reachability
+
+### Raw IPv6 for an `orbitdb-relay`
+
+An Aleph VM has an IPv6 address of its own, routed to it without port mapping.
+An `orbitdb-relay` listens on IPv6 and announces that address on its guest
+ports (9091 TCP, 9092 WebSocket with its AutoTLS certificate, 9093 and 9094
+UDP); the five-digit host ports exist for IPv4 only. Its registration lists
+the AutoTLS WebSocket address among the browser addresses.
+
+Whether a new connection from outside reaches those ports is up to the node:
+the node software opens the forwarded ports for IPv4 only, and for IPv6 the
+node operator's own firewall decides. On some nodes every port arrives, on
+others only 22 and 443. GitHub-hosted runners have no IPv6, so the deploy
+cannot check these addresses itself and reports them as not checked.
+
+On a node that drops them, the addresses are dead ones: a browser tries them
+and waits before it falls back to the others. `announce_public_ipv6: false`
+keeps the relay off raw IPv6 for that deploy. It then neither listens on IPv6
+nor announces an address on the VM's IPv6, and browsers reach it over IPv6
+through the proxy name on 443 only. `crn_hash` names the node a deploy goes to.
 
 ### Confidential deploys
 

@@ -132,6 +132,11 @@ on:
         required: false
         default: ""
         type: string
+      vm_announce_public_ipv6:
+        description: orbitdb-relay only. The relay listens on IPv6 and announces the VM's own IPv6 address. Switch off for a node that drops inbound IPv6 to the relay's ports
+        required: false
+        default: true
+        type: boolean
       vm_placement_strategy:
         description: scheduler or manual CRN selection strategy
         required: false
@@ -814,6 +819,7 @@ jobs:
           max_crn_attempts: ${{ inputs.vm_max_crn_attempts }}
           channel: ${{ inputs.vm_channel }}
           enable_caddy_proxy: ${{ inputs.enable_caddy_proxy && 'true' || 'false' }}
+          announce_public_ipv6: ${{ inputs.vm_announce_public_ipv6 && 'true' || 'false' }}
           auto_configure: "true"
           verify_reachability: "true"
           publish_port_forwards: "true"
@@ -947,6 +953,7 @@ jobs:
             echo "- Publish rootfs to Aleph IPFS/STORE: \`${{ inputs.publish }}\`"
             echo "- Deploy VM after publish: \`${{ inputs.deploy_vm }}\`"
             echo "- Enable proxy-backed Caddy/WSS: \`${{ inputs.enable_caddy_proxy }}\`"
+            echo "- Raw IPv6 on the relay's own ports: \`${{ inputs.vm_announce_public_ipv6 }}\`"
             echo "- Keep successful deployments: \`${{ inputs.retain_successful_deployments }}\`"
             if [[ -n "${ROOTFS_CID}" && -n "${ROOTFS_ITEM_HASH}" ]]; then
               echo "- Rootfs CID: \`${ROOTFS_CID}\`"

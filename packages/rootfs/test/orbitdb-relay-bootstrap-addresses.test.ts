@@ -303,3 +303,27 @@ test("attempt_publish with the server limit at 0 posts the browser addresses alo
   assert.deepEqual(out.content.multiaddrs, [PROXY_V4]);
   assert.deepEqual(out.content.relayProof.payload.multiaddrs, [PROXY_V4]);
 });
+
+// A relay that announces its own IPv6 address, as it does unless kept off it (#284).
+const AUTOTLS_V6 = `/ip6/2a0e:97c0:3e3:2b2::1/tcp/9092/tls/sni/${HOST}/ws/p2p/${PEER}`;
+const PLAIN_WS_V6 = `/ip6/2a0e:97c0:3e3:2b2::1/tcp/9092/ws/p2p/${PEER}`;
+const TCP_V6 = `/ip6/2a0e:97c0:3e3:2b2::1/tcp/9091/p2p/${PEER}`;
+
+test("the secure WebSocket on the relay's own IPv6 address gets a place beside the three", async () => {
+  const browser = [PROXY_V4, PROXY_V6, AUTOTLS, AUTOTLS_V6, PLAIN_WS, PLAIN_WS_V6];
+  const [list, browserSelected] = await published([TCP, TCP_V6, QUIC], browser);
+  // The proxy name and the IPv4 AutoTLS address fill the three, as before.
+  assert.deepEqual(browserSelected, [PROXY_V4, PROXY_V6, AUTOTLS, AUTOTLS_V6]);
+  assert.deepEqual(list, [PROXY_V4, PROXY_V6, AUTOTLS, AUTOTLS_V6, TCP, QUIC]);
+});
+
+test("a relay kept off raw IPv6 lists what it listed before", async () => {
+  // A plain WebSocket on IPv6 is not a way in from an https page.
+  const [, browserSelected] = await published([TCP], [PROXY_V4, PROXY_V6, AUTOTLS, PLAIN_WS, PLAIN_WS_V6]);
+  assert.deepEqual(browserSelected, [PROXY_V4, PROXY_V6, AUTOTLS]);
+  // Chosen within the three already: listed once.
+  assert.deepEqual((await published([], [PROXY_V4, AUTOTLS_V6]))[1], [PROXY_V4, AUTOTLS_V6]);
+  // An address that is not public stays out, here as everywhere.
+  const local = `/ip6/fd00::1/tcp/9092/tls/sni/${HOST}/ws/p2p/${PEER}`;
+  assert.deepEqual((await published([], [PROXY_V4, PROXY_V6, AUTOTLS, local]))[1], [PROXY_V4, PROXY_V6, AUTOTLS]);
+});

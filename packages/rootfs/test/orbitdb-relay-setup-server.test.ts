@@ -198,3 +198,89 @@ test("GET /metadata?keep_open=1 leaves the setup server open for the owner autho
   // Not at once: only when METADATA_KEEP_OPEN_SECONDS (0.2 s here) runs out.
   assert.ok(result.shutdownAfter[0] !== null && result.shutdownAfter[0] >= 0.2, JSON.stringify(result));
 });
+
+// What the setup server hands to orbitdb-relay-configure.sh: from a pulled
+// record, and from a POST /configure body (the script itself is not run).
+async function configureArgs(args: {
+  record?: Record<string, unknown>;
+  body?: Record<string, unknown>;
+}): Promise<{ fromRecord: string[] | null; fromBody: string[] | null; status: number | null }> {
+  const dir = await mkdtemp(path.join(tmpdir(), "orbitdb-setup-args-"));
+  try {
+    const keysFile = path.join(dir, "authorized_keys");
+    await writeFile(keysFile, `${SSH_KEY}\n`);
+    const program = `
+import importlib.util, io, json, sys, types
+spec = importlib.util.spec_from_file_location("setup_server", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+record, body = json.loads(sys.argv[2]), json.loads(sys.argv[3])
+result = {"fromRecord": None, "fromBody": None, "status": None}
+if record is not None:
+    result["fromRecord"] = module._build_configure_args_from_record(record)[1:]
+if body is not None:
+    ran = []
+    module.subprocess.run = lambda args, **_: ran.append(args) or types.SimpleNamespace(stdout="", stderr="")
+    module._clear_metadata_state = lambda: None
+    module._generate_metadata_files = lambda: None
+    raw = json.dumps(body).encode()
+    handler = module.Handler.__new__(module.Handler)
+    handler.path = "/configure"
+    handler.headers = {"Content-Length": str(len(raw))}
+    handler.rfile = io.BytesIO(raw)
+    statuses = []
+    handler._send_json = lambda status, payload: statuses.append(status)
+    handler.do_POST()
+    result["status"] = statuses[0] if statuses else None
+    result["fromBody"] = ran[0][1:] if ran else None
+print(json.dumps(result))
+`;
+    const { stdout } = await execFileAsync(
+      PYTHON,
+      ["-c", program, SETUP_SERVER, JSON.stringify(args.record ?? null), JSON.stringify(args.body ?? null)],
+      { env: { ...process.env, AUTHORIZED_KEYS_FILE: keysFile, ENV_FILE: path.join(dir, "env") } },
+    );
+    return JSON.parse(stdout);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+const RECORD_RUNTIME = {
+  publicIpv4: "1.2.3.4",
+  publicIpv6: "2001:db8::5",
+  mappedPorts: { "9091": { host: 24010 }, "9092": { host: 24011 } },
+};
+const BODY = { public_ipv4: "1.2.3.4", public_ipv6: "2001:db8::5", tcp_port: 24010, ws_port: 24011 };
+
+test("the deployer's word on raw IPv6 reaches the configure script, and only a JSON boolean is one", async () => {
+  const on = "--announce-public-ipv6";
+  const off = "--no-announce-public-ipv6";
+  const said = (args: string[] | null) => (args ?? []).filter((arg) => arg === on || arg === off);
+
+  // Nothing said: the image's own setting stands, which is on.
+  const silent = await configureArgs({ record: { runtime: RECORD_RUNTIME }, body: BODY });
+  assert.equal(silent.status, 200);
+  assert.deepEqual(said(silent.fromRecord), []);
+  assert.deepEqual(said(silent.fromBody), []);
+  assert.ok(silent.fromBody?.includes("--public-ipv6"));
+
+  for (const [value, flag] of [[true, on], [false, off]] as const) {
+    const told = await configureArgs({
+      record: { runtime: { ...RECORD_RUNTIME, announcePublicIpv6: value } },
+      body: { ...BODY, announce_public_ipv6: value },
+    });
+    assert.equal(told.status, 200);
+    assert.deepEqual(said(told.fromRecord), [flag]);
+    assert.deepEqual(said(told.fromBody), [flag]);
+  }
+
+  for (const value of ["false", "true", 0, 1, null]) {
+    const other = await configureArgs({
+      record: { runtime: { ...RECORD_RUNTIME, announcePublicIpv6: value } },
+      body: { ...BODY, announce_public_ipv6: value },
+    });
+    assert.deepEqual(said(other.fromRecord), [], JSON.stringify(value));
+    assert.deepEqual(said(other.fromBody), [], JSON.stringify(value));
+  }
+});

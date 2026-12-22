@@ -1269,6 +1269,7 @@ async function runDeployPlan(
                 // second pass below use it: consumers such as paperless-anywhere
                 // match registrations by the hash at the end.
                 bootstrapRegistrationId: registrationId,
+                announcePublicIpv6: plan.announcePublicIpv6,
                 setupSecret,
                 fetch: fetchImpl,
                 timeoutMs: plan.configureTimeoutMs,
@@ -1649,6 +1650,11 @@ async function runDeployPlan(
                 // No key material: this endpoint is plain HTTP.
                 bootstrapOwnerAuthorizationBase64: ownerAuthorizationBase64,
                 bootstrapRegistrationId: registrationId,
+                // Every configure call rewrites the guest's IPv6 setting, so
+                // the second pass has to say the same as the first.
+                ...(isOrbitdbRelayProfile
+                  ? { announcePublicIpv6: plan.announcePublicIpv6 }
+                  : {}),
                 noStart: true,
                 setupSecret,
                 fetch: fetchImpl,

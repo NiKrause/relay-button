@@ -35,6 +35,13 @@ sequenceDiagram
 Used by every image that does **not** declare
 `supportsBootstrapConfigAggregate` in its rootfs manifest.
 
+An `orbitdb-relay` listens on IPv6 and announces its own IPv6 address unless
+told otherwise. The payload may carry `"announce_public_ipv6": false` (in the
+pulled record of handoff B: `runtime.announcePublicIpv6`) to keep it off, for
+a node that drops inbound IPv6 to the relay's ports; `true` says on, and
+anything but a JSON boolean says nothing. Every `/configure` call sets it
+anew, so a later call without the field switches it back on.
+
 :::danger A HTTPS origin can never complete this handoff
 Both requests target `http://<vm-ip>:<port>/…`. A page served over HTTPS is
 blocked from making them — the browser refuses the request as **mixed

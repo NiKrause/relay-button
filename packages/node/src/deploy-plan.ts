@@ -71,6 +71,11 @@ export interface DeployPlan {
   metadataTimeoutMs: number;
   configureTimeoutMs: number;
   enableCaddyProxy: boolean;
+  /**
+   * orbitdb-relay only: the relay listens on IPv6 and announces the VM's own
+   * IPv6 address. On unless switched off, for a node that drops inbound IPv6.
+   */
+  announcePublicIpv6: boolean;
   autoConfigure: boolean;
   verifyReachability: boolean;
   preserveFailedDeployment: boolean;
@@ -353,6 +358,7 @@ export function parseDeployPlan(
       env,
     ),
     enableCaddyProxy: booleanEnv("ALEPH_VM_ENABLE_CADDY_PROXY", false, env),
+    announcePublicIpv6: booleanEnv("ALEPH_VM_ANNOUNCE_PUBLIC_IPV6", true, env),
     autoConfigure: booleanEnv("ALEPH_VM_AUTO_CONFIGURE", true, env),
     verifyReachability: booleanEnv("ALEPH_VM_VERIFY_REACHABILITY", true, env),
     preserveFailedDeployment: booleanEnv(

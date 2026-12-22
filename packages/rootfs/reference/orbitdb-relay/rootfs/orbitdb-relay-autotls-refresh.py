@@ -160,10 +160,10 @@ def wait_for_autotls_zone() -> str:
 def announced_public_ipv6(env_values: dict[str, str]) -> str:
     """The VM's IPv6 address, unless the relay is kept off raw IPv6.
 
-    orbitdb-relay-configure.sh sets RELAY_DISABLE_IPV6=1 by default (#227):
-    inbound IPv6 does not reach the relay's ports on Aleph, and a
-    `*.libp2p.direct` name for the VM's IPv6 resolves to that same address, so
-    its AutoTLS addresses are as dead as the raw ones.
+    orbitdb-relay-configure.sh sets RELAY_DISABLE_IPV6=1 where the deploy keeps
+    the relay off raw IPv6 (#227, #284): on a node that drops inbound IPv6 to
+    the relay's ports, a `*.libp2p.direct` name for the VM's IPv6 resolves to
+    that same address, so its AutoTLS addresses are as dead as the raw ones.
     """
     if env_values.get("RELAY_DISABLE_IPV6", "").strip().lower() in ("1", "true"):
         return ""

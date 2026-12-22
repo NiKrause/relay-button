@@ -163,6 +163,10 @@ inputs:
     description: Configure the guest with the Aleph web proxy hostname and enable Caddy-backed secure WSS
     required: false
     default: 'false'
+  announce_public_ipv6:
+    description: orbitdb-relay only. The relay listens on IPv6 and announces the VM's own IPv6 address. Set to false for a node that drops inbound IPv6 to the relay's ports
+    required: false
+    default: 'true'
   auto_configure:
     description: Configure the uc-go-peer guest over the temporary setup endpoint after deployment
     required: false
@@ -419,6 +423,7 @@ runs:
         ALEPH_VM_CONFIGURE_TIMEOUT_MS: ${{ inputs.configure_timeout_ms }}
         ALEPH_VM_GEO_CRN_LIMIT: ${{ inputs.geo_crn_limit }}
         ALEPH_VM_ENABLE_CADDY_PROXY: ${{ inputs.enable_caddy_proxy }}
+        ALEPH_VM_ANNOUNCE_PUBLIC_IPV6: ${{ inputs.announce_public_ipv6 }}
         ALEPH_VM_AUTO_CONFIGURE: ${{ inputs.auto_configure }}
         ALEPH_VM_VERIFY_REACHABILITY: ${{ inputs.verify_reachability }}
         ALEPH_VM_PRESERVE_FAILED_DEPLOYMENT: ${{ inputs.preserve_failed_deployment }}

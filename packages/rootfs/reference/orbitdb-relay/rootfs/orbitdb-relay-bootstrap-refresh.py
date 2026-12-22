@@ -205,7 +205,27 @@ def select_compact_multiaddrs(values: list[str]) -> list[str]:
         selected_by_transport[transport] = selected + 1
         result.append(addr)
 
+    own_ipv6 = own_ipv6_secure_websocket(public_browser_addrs)
+    if own_ipv6 and own_ipv6 not in result:
+        result.append(own_ipv6)
+
     return result
+
+
+def own_ipv6_secure_websocket(values: list[str]) -> str | None:
+    """The relay's secure WebSocket on its own IPv6 address, if it has one.
+
+    It gets a place beside the limit. The proxy name's two addresses and the
+    IPv4 AutoTLS address fill the WebSocket places, and a browser that has not
+    reached the relay yet knows no address the registration leaves out (#284).
+    This one is the only way in that needs neither IPv4 nor the proxy. A relay
+    kept off raw IPv6 does not announce it, and lists what it listed before.
+    """
+    for addr in values:
+        parts = split_multiaddr(addr)
+        if len(parts) > 3 and parts[0] == "ip6" and parts[2] == "tcp" and "tls" in parts and "ws" in parts:
+            return addr
+    return None
 
 
 # ---------------------------------------------------------------------------

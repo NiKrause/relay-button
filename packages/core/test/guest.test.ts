@@ -181,6 +181,30 @@ test("configureOrbitdbRelaySetup posts bootstrap key material to the guest", asy
   assert.match(body, /"no_start":true/);
 });
 
+test("configureOrbitdbRelaySetup passes a word on raw IPv6 on, and says nothing without one", async () => {
+  const bodyOf = async (announcePublicIpv6?: boolean) => {
+    let body = "";
+    await configureOrbitdbRelaySetup({
+      hostIpv4: "203.0.113.8",
+      publicIpv6: "2001:db8::8",
+      setupPort: 28080,
+      tcpPort: 32091,
+      wsPort: 32443,
+      announcePublicIpv6,
+      fetch: async (_url, init) => {
+        body = String(init?.body ?? "");
+        return jsonResponse({ status: "configured" });
+      },
+    });
+    return JSON.parse(body) as Record<string, unknown>;
+  };
+
+  assert.equal((await bodyOf(true)).announce_public_ipv6, true);
+  // Off has to be said: a guest left without a word listens on IPv6.
+  assert.equal((await bodyOf(false)).announce_public_ipv6, false);
+  assert.ok(!("announce_public_ipv6" in (await bodyOf())));
+});
+
 test("configureUcanStore posts the expected payload to the guest", async () => {
   let body = "";
   const result = await configureUcanStore({
