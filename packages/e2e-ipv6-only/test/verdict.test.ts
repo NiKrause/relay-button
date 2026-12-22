@@ -115,6 +115,7 @@ test('the summary names what was not checked instead of leaving it out', () => {
   const text = formatSummary({
     startedAt: '2026-12-22T10:00:00.000Z',
     finishedAt: '2026-12-22T10:01:00.000Z',
+    browsers: { ipv6Only: '140.0.1.2', control: '140.0.1.2' },
     namespace: null,
     cut: {
       ipv6Only: [check('ipv4', false), check('ipv6', true, '2001:db8::2')],
@@ -134,4 +135,5 @@ test('the summary names what was not checked instead of leaving it out', () => {
   assert.match(text, /proxy name \| passed/)
   assert.match(text, /own address over IPv6 \| not checked/)
   assert.match(text, /seen as 2001:db8::2/)
+  assert.match(text, /Chromium 140\.0\.1\.2 without IPv4/)
 })

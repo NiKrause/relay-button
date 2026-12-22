@@ -79,6 +79,7 @@ async function main(): Promise<RunEvidence> {
   const evidence: RunEvidence = {
     startedAt: new Date().toISOString(),
     finishedAt: null,
+    browsers: null,
     namespace: null,
     cut: null,
     appHosts: null,
@@ -100,6 +101,7 @@ async function main(): Promise<RunEvidence> {
     browsers.push(control)
     const ipv6Only = await connectBrowser(required('IPV6_ONLY_WS_ENDPOINT'), secret)
     browsers.push(ipv6Only)
+    evidence.browsers = { ipv6Only: ipv6Only.version(), control: control.version() }
 
     // 1. The cut. Nothing after this means anything unless it holds.
     const cutContexts = [await ipv6Only.newContext(), await control.newContext()] as const

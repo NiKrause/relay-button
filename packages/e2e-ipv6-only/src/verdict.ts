@@ -171,6 +171,8 @@ export function judgeWay(
 export interface RunEvidence {
   startedAt: string
   finishedAt: string | null
+  /** The browser build on each side, as the browser itself reports it. */
+  browsers: { ipv6Only: string; control: string } | null
   namespace: unknown
   cut: {
     ipv6Only: ReachCheck[]
@@ -212,6 +214,9 @@ export function formatSummary(evidence: RunEvidence): string {
   const lines: string[] = ['## A browser without IPv4 and the relay', '']
   lines.push(evidence.passed ? '**Passed.**' : '**Not passed.**')
   if (evidence.error) lines.push('', `The run stopped early: ${evidence.error}`)
+  if (evidence.browsers) {
+    lines.push('', `Chromium ${evidence.browsers.ipv6Only} without IPv4, Chromium ${evidence.browsers.control} as control.`)
+  }
 
   if (evidence.cut) {
     lines.push('', '### Proof of the cut', '')
