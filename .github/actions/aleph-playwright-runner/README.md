@@ -41,6 +41,7 @@ networking loses the whole run, and the log cannot say which node it was. Pass
 | Input | Default | Purpose |
 | --- | --- | --- |
 | `placement_strategy` | `manual` | `manual` iterates ranked CRNs; `scheduler` lets Aleph pick one |
+| `crn_hash` | empty | Run on exactly this node |
 | `max_crn_attempts` | `5` | Ranked CRNs to try; ignored under `scheduler` |
 | `runtime_attempts` | `40` | Polls waiting for the CRN to expose runtime networking |
 | `runtime_delay_ms` | `5000` | Delay between those polls |

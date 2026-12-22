@@ -25,6 +25,10 @@ inputs:
     # top-5 shuffle and pins every run to the same congested node.
     required: false
     default: ''
+  crn_hash:
+    required: false
+    description: Node to run on; empty lets placement_strategy choose
+    default: ''
   vcpus:
     required: false
     default: "2"
@@ -108,6 +112,7 @@ runs:
         rootfs_version: playwright-1.61.1
         rootfs_size_mib: "20480"
         preferred_country_code: ${{ inputs.preferred_country_code }}
+        crn_hash: ${{ inputs.crn_hash }}
         vcpus: ${{ inputs.vcpus }}
         memory_mib: ${{ inputs.memory_mib }}
         placement_strategy: ${{ inputs.placement_strategy }}
