@@ -7,12 +7,27 @@
 	tls /etc/playwright-runner/tls.crt /etc/playwright-runner/tls.key
 
 	@unauthorized not header Authorization "Bearer {$PLAYWRIGHT_RUNNER_SECRET}"
-	respond @unauthorized 401
 
-	handle /version {
-		header Content-Type application/json
-		respond `{"playwrightVersion":"{$PLAYWRIGHT_VERSION}"}` 200
+	# `route` keeps the order written here. Outside it Caddy sorts `handle`
+	# ahead of `respond`, so a handled path would be answered before the
+	# credential is checked.
+	route {
+		respond @unauthorized 401
+
+		handle /version {
+			header Content-Type application/json
+			respond `{"playwrightVersion":"{$PLAYWRIGHT_VERSION}"}` 200
+		}
+
+		# The browser server inside the IPv6-only network namespace. Present
+		# only when the action is run with `ipv6_only_browser: true`; without
+		# it this path answers 502 and nothing else changes.
+		handle_path /ipv6-only/* {
+			reverse_proxy [fd00:6f6e:6c79::2]:3000
+		}
+
+		handle {
+			reverse_proxy 127.0.0.1:3000
+		}
 	}
-
-	reverse_proxy 127.0.0.1:3000
 }

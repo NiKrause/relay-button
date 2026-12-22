@@ -135,6 +135,43 @@ await Promise.all([
 Upload the JSON result, Playwright screenshots/report, trace, and video from an
 `if: always()` artifact step.
 
+## A browser without IPv4
+
+A phone on a mobile network often has no IPv4 of its own. Neither a GitHub
+runner nor most development machines have IPv6, so the question "does a
+browser in that position reach the relay?" can only be put to a browser that
+runs somewhere IPv6 is routed: an Aleph VM.
+
+The runner action's `ipv6_only_browser: true` starts a second browser server
+on the runner VM, in a network namespace with an IPv6 route and no IPv4
+address. The VM itself keeps IPv4, which is how the run is steered. The action
+returns the second endpoint as `ipv6_only_ws_endpoint`; connect to it the same
+way as to `ws_endpoint`, with the same Bearer credential.
+
+```ts
+const withoutIpv4 = await chromium.connect(process.env.IPV6_ONLY_WS_ENDPOINT!, {
+  headers: { Authorization: `Bearer ${process.env.RUNNER_SECRET}` },
+})
+```
+
+`packages/e2e-ipv6-only` in this repository uses both browsers. It first
+proves the cut from inside a page (IPv6 targets reached, IPv4 targets not,
+and the browser beside it reaching the IPv4 ones), then dials each relay
+address on its own and reports how far it got: WebSocket, handshake, identify,
+ping, reservation. Dispatch `playwright-runner-live-validation.yml` with
+`ipv6_only` and `relay_multiaddrs` to run it.
+
+Three things to keep in mind when reading a result:
+
+- A browser opens `/dns4/<name>/…` and `/dns6/<name>/…` as the same URL and
+  chooses the address family itself. Only the cut says the connection went
+  over IPv6.
+- There is no translator for IPv4 hosts in the namespace. A name with only an
+  IPv4 record is unreachable there, which is stricter than most mobile
+  networks.
+- The browser is Chromium on Linux. A pass narrows down where a phone fails;
+  it does not show that a phone connects.
+
 ## Aleph API replica policy
 
 The only supported replicas are queried in this order:

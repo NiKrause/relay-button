@@ -13,8 +13,13 @@ After Aleph allocates the VM, the reusable action must inject:
 - the requested TTL override, if shorter than the default 45 minutes.
 
 The bootstrap unit refuses to start the browser and proxy until those files are
-present. Caddy protects `/version` and the websocket upgrade with the same
-Bearer credential. The Playwright server only listens on `127.0.0.1:3000`.
+present. Caddy asks for the same Bearer credential on every path, `/version`
+and the websocket upgrade included. The Playwright server only listens on
+`127.0.0.1:3000`.
+
+The action copies the `Caddyfile` from the repository into the guest each
+time it configures a runner, so the one in use is the one checked out, not the
+one baked into the image.
 
 The TTL is a last-resort shutdown, not authoritative Aleph cleanup. The owner
 must still erase and FORGET the exact INSTANCE and verify scheduler

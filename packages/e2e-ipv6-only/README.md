@@ -1,0 +1,77 @@
+# A browser without IPv4 and the relay
+
+Phones on a mobile network often have no IPv4 of their own. This run puts a
+browser in that position and has it dial an orbitdb-relay, to find out whether
+a libp2p connection comes about over IPv6 alone.
+
+It needs IPv6, which neither a GitHub runner nor most development machines
+have, so the browsers run on an Aleph VM: the `playwright-runner` RootFS with
+the runner action's `ipv6_only_browser: true`. That gives two browser servers
+on one VM, the usual one and one in a network namespace without IPv4. This
+package steers both from wherever it is started; nothing it does itself has
+to travel over IPv6.
+
+## What a run does
+
+1. **Proves the cut.** Each browser navigates to four targets that answer
+   over one address family only. The run goes on only if the browser without
+   IPv4 reaches both IPv6 targets and neither IPv4 target, and the browser
+   beside it reaches the IPv4 ones. The second half is what makes a failure
+   mean "cut off" and not "target down".
+2. **Records the WebRTC candidates** each browser offers. Measured, not
+   judged.
+3. **Dials each relay address on its own**, from a page that has dialled
+   nothing else, and reports how far it got: WebSocket open, handshake,
+   identify, ping, reservation. A way in passes only with a reservation.
+
+The page runs js-libp2p with secure WebSocket, circuit relay and WebRTC. The
+run serves it to the browser itself, so nothing is hosted.
+
+## The two ways in
+
+| Way | Address |
+| --- | --- |
+| Proxy name | `/dns6/<name>.2n6.me/tcp/443/tls/ws/p2p/<peer>` |
+| The relay's own address | `/ip6/<address>/tcp/9092/tls/sni/<address with dashes>.<peer>.libp2p.direct/ws/p2p/<peer>` |
+
+A way no address was given for is reported as `not checked`. It does not fail
+the run, and it is never shown as passed.
+
+A browser opens `/dns4/<name>/…` and `/dns6/<name>/…` as the same URL and
+picks the address family itself. That the proxy name was reached over IPv6
+follows from the cut, not from the address. For the relay's own address the
+evidence also holds the address the relay saw the browser come from.
+
+When the control browser cannot complete a dial either, the result is
+`relay not reachable at all`, so a relay that is down is not read as an IPv6
+finding.
+
+## Running it
+
+`playwright-runner-live-validation.yml` with `ipv6_only` ticked and
+`relay_multiaddrs` filled in deploys the VM, runs this, and erases the VM.
+The evidence is in the run's artifact as `ipv6-only.json` and in its summary.
+
+| Variable | Meaning |
+| --- | --- |
+| `WS_ENDPOINT` | The usual browser server |
+| `IPV6_ONLY_WS_ENDPOINT` | The browser server without IPv4 |
+| `RUNNER_SECRET` | Bearer credential for both |
+| `RELAY_MULTIADDRS` | Addresses to dial, separated by commas |
+| `NAMESPACE_EVIDENCE_PATH` | The guest's own measurements, copied into the result |
+| `OUTPUT_PATH` | Where the JSON result goes |
+
+## Tests
+
+`pnpm test` covers how results are judged. `pnpm test:browser` runs the page
+in a real Chromium against a relay on the same machine; it shows the page gets
+from a socket to a reservation and names the step that fails, and says nothing
+about IPv6.
+
+## What a green run does not show
+
+- That an iPhone connects. The browser is Chromium on Linux.
+- What a phone on a network with a translator for IPv4 hosts sees. Here there
+  is no translator: a name with only an IPv4 record does not resolve to
+  anything reachable.
+- That two browsers find each other through the relay.

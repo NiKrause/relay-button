@@ -53,6 +53,12 @@ inputs:
     required: false
     description: Delay between runtime networking polls
     default: "5000"
+  ipv6_only_browser:
+    required: false
+    description: >-
+      Also start a browser server in a network namespace that has no IPv4,
+      reachable at ipv6_only_ws_endpoint
+    default: "false"
 
 outputs:
   instance_item_hash:
@@ -71,6 +77,15 @@ outputs:
     value: ${{ steps.deploy.outputs.host_ipv4 }}
   ssh_port:
     value: ${{ steps.runtime.outputs.ssh_port }}
+  ipv6:
+    description: The VM's own IPv6 address, when the node reports one
+    value: ${{ steps.deploy.outputs.ipv6 }}
+  ipv6_only_ws_endpoint:
+    description: Endpoint of the browser server without IPv4; empty unless ipv6_only_browser is true
+    value: ${{ steps.ipv6_only.outputs.ws_endpoint }}
+  ipv6_only_evidence_path:
+    description: What the guest measured while cutting IPv4 off, as JSON
+    value: ${{ steps.ipv6_only.outputs.evidence_path }}
 
 runs:
   using: composite
@@ -142,3 +157,27 @@ runs:
         done
         echo 'Authenticated Playwright 1.61.1 endpoint did not become ready.' >&2
         exit 1
+
+    # The guest keeps IPv4, because this run is steered over it. Only the
+    # second browser server loses it: it lives in a network namespace with an
+    # IPv6 route and nothing else. Caddy forwards /ipv6-only/ to it.
+    - name: Start a browser server without IPv4
+      id: ipv6_only
+      if: ${{ inputs.ipv6_only_browser == 'true' }}
+      shell: bash
+      env:
+        RUNNER_HOST: ${{ steps.deploy.outputs.host_ipv4 }}
+        RUNNER_SSH_PORT: ${{ steps.runtime.outputs.ssh_port }}
+        RUNNER_SSH_KEY: ${{ inputs.ssh_private_key_path }}
+        WS_ENDPOINT: ${{ steps.runtime.outputs.ws_endpoint }}
+        EVIDENCE_PATH: ${{ runner.temp }}/aleph-playwright-ipv6-only-${{ github.run_id }}-${{ github.run_attempt }}.json
+      run: |
+        ssh_opts=(-i "$RUNNER_SSH_KEY" -p "$RUNNER_SSH_PORT" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20)
+        scp -i "$RUNNER_SSH_KEY" -P "$RUNNER_SSH_PORT" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20 \
+          "${{ github.action_path }}/ipv6-only-namespace.sh" root@"$RUNNER_HOST":/usr/local/sbin/ipv6-only-namespace.sh
+        ssh "${ssh_opts[@]}" root@"$RUNNER_HOST" 'bash /usr/local/sbin/ipv6-only-namespace.sh' >"$EVIDENCE_PATH"
+        jq -e '.mode == "routed" or .mode == "nat66"' "$EVIDENCE_PATH" >/dev/null
+        {
+          echo "ws_endpoint=${WS_ENDPOINT}/ipv6-only/"
+          echo "evidence_path=${EVIDENCE_PATH}"
+        } >>"$GITHUB_OUTPUT"
