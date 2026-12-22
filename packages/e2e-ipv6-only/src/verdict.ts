@@ -118,6 +118,10 @@ export function relayWay(address: string): RelayWay {
   if (/^\/ip6\/[^/]+\/tcp\/\d+\/tls\/sni\/[^/]+\.libp2p\.direct\/ws(?:\/|$)/u.test(address)) {
     return 'own address over IPv6'
   }
+  // The same socket under its certificate's name. The name says which address
+  // it stands for: four numbers joined by dashes are an IPv4 one.
+  const direct = /^\/dns([46])?\/([^/.]+)\.[^/]+\.libp2p\.direct\/tcp\/\d+\/(?:tls\/ws|wss)(?:\/|$)/u.exec(address)
+  if (direct) return direct[1] !== '4' && !/^\d+(?:-\d+){3}$/u.test(direct[2] ?? '') ? 'own address over IPv6' : 'other'
   if (/^\/dns[46]?\/[^/]+\/tcp\/\d+\/(?:tls\/ws|wss)(?:\/|$)/u.test(address)) return 'proxy name'
   return 'other'
 }

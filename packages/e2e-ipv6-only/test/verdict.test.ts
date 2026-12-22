@@ -65,6 +65,8 @@ test('an address is sorted into the way it stands for', () => {
     'own address over IPv6',
   )
   assert.equal(relayWay('/ip4/192.0.2.1/tcp/24001/tls/sni/192-0-2-1.k51relay.libp2p.direct/ws/p2p/12D3KooWrelay'), 'other')
+  assert.equal(relayWay('/dns6/2001-db8--2.k51relay.libp2p.direct/tcp/9092/tls/ws/p2p/12D3KooWrelay'), 'own address over IPv6')
+  assert.equal(relayWay('/dns4/192-0-2-1.k51relay.libp2p.direct/tcp/24001/tls/ws/p2p/12D3KooWrelay'), 'other')
   assert.equal(relayWay('/ip4/192.0.2.1/udp/9095/webrtc-direct/certhash/uEi/p2p/12D3KooWrelay'), 'other')
 })
 
