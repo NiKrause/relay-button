@@ -15,6 +15,18 @@ if (
     "Deployment must return host IPv4 plus exact SSH and TLS port mappings",
   );
 }
+// Some nodes report the address they have in their own network. Nothing
+// outside it can reach the VM there, and waiting for SSH would take 25 minutes
+// to say so.
+if (
+  /^(?:10\.|127\.|169\.254\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/u.test(
+    host,
+  )
+) {
+  throw new Error(
+    `The node reports ${host} as the VM's host address, which is private: the VM cannot be reached from here. Use another node.`,
+  );
+}
 const origin = `https://${host}:${tlsPort}`;
 await appendFile(
   process.env.GITHUB_OUTPUT,
