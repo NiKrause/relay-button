@@ -7,7 +7,7 @@ import { chromium, type Browser, type BrowserContext, type Page } from '@playwri
 import { build } from 'esbuild'
 
 import type { RelayProbeApi } from './probe-page.ts'
-import type { IceResult, ReachCheck, RelayDialResult } from './verdict.ts'
+import type { IceResult, PairName, PairResult, ReachCheck, RelayDialResult } from './verdict.ts'
 
 /** Never resolved: the test answers every request to it itself. */
 export const PROBE_ORIGIN = 'https://relay-probe.test'
@@ -65,6 +65,38 @@ export async function gatherIceCandidates(page: Page, stunUrl: string): Promise<
     async (url) => await (globalThis as ProbeWindow).relayProbe.gatherIceCandidates(url),
     stunUrl,
   )
+}
+
+/**
+ * Two browsers, each with a slot on the same relay. The dialled one's peer id
+ * is handed over by this process, the way an app hands it over in an
+ * invitation; finding an unknown peer is not part of this.
+ */
+export async function exchangeBetween(
+  pair: PairName,
+  dialler: Page,
+  dialled: Page,
+  relayAddress: string,
+  timeoutMs = 30_000,
+): Promise<PairResult> {
+  const start = async (page: Page) =>
+    await page.evaluate(
+      async ([address, limit]) => await (globalThis as ProbeWindow).relayProbe.startPeer(address, limit),
+      [relayAddress, timeoutMs] as const,
+    )
+  const [from, to] = await Promise.all([start(dialler), start(dialled)])
+  if (!from.peerId || !to.peerId) {
+    const setupError = [from.error && `dialling browser: ${from.error}`, to.error && `dialled browser: ${to.error}`]
+      .filter(Boolean)
+      .join('; ')
+    return { pair, setupError, exchange: null, received: [] }
+  }
+  const exchange = await dialler.evaluate(
+    async ([peerId, limit]) => await (globalThis as ProbeWindow).relayProbe.exchangeWith(peerId, limit),
+    [to.peerId, timeoutMs] as const,
+  )
+  const received = await dialled.evaluate(() => (globalThis as ProbeWindow).relayProbe.receivedNotes())
+  return { pair, setupError: null, exchange, received }
 }
 
 export interface ReachTarget {

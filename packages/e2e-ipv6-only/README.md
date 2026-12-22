@@ -24,6 +24,13 @@ to travel over IPv6.
    nothing else, and reports how far it got: WebSocket open, handshake,
    identify, ping, reservation. A way in passes only with a reservation.
 
+4. **Has two browsers talk through the relay**, over each way in that passed.
+   Both hold a slot on the relay; one dials the other, sends a note and gets
+   an answer, first through the relay and then over a direct WebRTC
+   connection the relay only introduces. Three pairs: the browser without
+   IPv4 dials, the browser without IPv4 is dialled, and two browsers with IPv4
+   as control.
+
 The page runs js-libp2p with secure WebSocket, circuit relay and WebRTC. The
 run serves it to the browser itself, so nothing is hosted.
 
@@ -46,6 +53,21 @@ When the control browser cannot complete a dial either, the result is
 `relay not reachable at all`, so a relay that is down is not read as an IPv6
 finding.
 
+## Two browsers
+
+A pair passes when the note and its answer went through the relay. When the
+control pair fails as well, the result is `fails with IPv4 too`.
+
+The direct connection is measured, not judged. Both browsers run on one VM, so
+they may find a short way to each other that two devices in different networks
+do not have. The evidence holds the pair of addresses the connection settled
+on and the candidates either side offered; a browser hides its own local
+addresses, and those show as `hidden`.
+
+The run hands the dialled browser's peer id to the other one, as an app does
+in an invitation. STUN servers are the ones `@libp2p/webrtc` uses when an app
+names none.
+
 ## Running it
 
 `playwright-runner-live-validation.yml` with `ipv6_only` ticked and
@@ -64,9 +86,8 @@ The evidence is in the run's artifact as `ipv6-only.json` and in its summary.
 ## Tests
 
 `pnpm test` covers how results are judged. `pnpm test:browser` runs the page
-in a real Chromium against a relay on the same machine; it shows the page gets
-from a socket to a reservation and names the step that fails, and says nothing
-about IPv6.
+in a real Chromium against a relay on the same machine: from a socket to a
+reservation, and a note between two browsers. It says nothing about IPv6.
 
 ## What a green run does not show
 
@@ -74,4 +95,7 @@ about IPv6.
 - What a phone on a network with a translator for IPv4 hosts sees. Here there
   is no translator: a name with only an IPv4 record does not resolve to
   anything reachable.
-- That two browsers find each other through the relay.
+- That two browsers find each other without being told whom to dial. Apps do
+  that over a pubsub topic the relay has to be part of.
+- That a direct connection comes about between two devices in different
+  networks.

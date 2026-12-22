@@ -14,6 +14,7 @@ import {
   checkReach,
   connectBrowser,
   dialRelay,
+  exchangeBetween,
   gatherIceCandidates,
   openProbePage,
   type ReachTarget,
@@ -21,10 +22,13 @@ import {
 import {
   formatSummary,
   judgeCut,
+  judgePairs,
   judgeRun,
   judgeWay,
   relayWay,
   summarizeCandidates,
+  type PairName,
+  type PairResult,
   type RelayWay,
   type RunEvidence,
 } from './verdict.ts'
@@ -85,6 +89,7 @@ async function main(): Promise<RunEvidence> {
     appHosts: null,
     ice: null,
     relay: [],
+    pairs: [],
     passed: false,
     error: null,
   }
@@ -149,6 +154,25 @@ async function main(): Promise<RunEvidence> {
         ipv6Only: fromIpv6Only,
         control: fromControl,
       })
+    }
+
+    // 4. Two browsers through the relay, over every way in that worked. The
+    //    control pair says whether a failure has anything to do with IPv4.
+    const pairs: Array<[PairName, Browser, Browser]> = [
+      ['without IPv4 dials', ipv6Only, control],
+      ['without IPv4 is dialled', control, ipv6Only],
+      ['control pair', control, control],
+    ]
+    for (const { verdict } of evidence.relay) {
+      if (verdict.status !== 'passed' || !verdict.address) continue
+      const results: PairResult[] = []
+      for (const [name, from, to] of pairs) {
+        const contexts = [await from.newContext(), await to.newContext()] as const
+        const pages = [await openProbePage(contexts[0], bundle), await openProbePage(contexts[1], bundle)] as const
+        results.push(await exchangeBetween(name, pages[0], pages[1], verdict.address))
+        await Promise.all(contexts.map((context) => context.close()))
+      }
+      evidence.pairs.push({ way: verdict.way, address: verdict.address, results, verdicts: judgePairs(results) })
     }
   } catch (error) {
     evidence.error = error instanceof Error ? error.message : String(error)
