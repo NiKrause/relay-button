@@ -1,6 +1,6 @@
 {
 	"name": "@le-space/node",
-	"version": "0.13.3",
+	"version": "0.13.4",
 	"description": "Node and GitHub Actions adapters for Relay Button deployment tooling.",
 	"license": "MIT",
 	"type": "module",
