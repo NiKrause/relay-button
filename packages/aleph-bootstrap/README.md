@@ -176,6 +176,33 @@ When Aleph is asked, set by `refresh`:
 - `'always'`: on every start, after the remembered relays are announced;
 - `'never'`: not at all; the cache is all there is.
 
+A lookup that fails, or that leaves the app without any relay, is repeated
+after 2 s, 5 s, 15 s, 30 s, 60 s and then every 5 minutes (`retryDelaysMs`; an
+empty list turns it off), and at once when the device comes online or the page
+is shown again.
+
+## Which Aleph hosts are asked
+
+Every lookup asks `api.aleph.im` first. If it cannot be reached or answers 408,
+429 or 5xx, `api2.aleph.im` is next, then `api3.aleph.im`. A host that is silent
+for 4 s (`hedgeAfterMs`) keeps its request while the next is asked beside it;
+the first answer wins. `apiHosts` sets another list, `apiHost` asks one host
+only.
+
+A page with a Content-Security-Policy has to allow each host in `connect-src`:
+
+```
+connect-src https://api.aleph.im https://api2.aleph.im https://api3.aleph.im wss:
+```
+
+`fetchAlephJson(path, options)` does the same for any other GET of Aleph's API:
+
+```ts
+import { fetchAlephJson } from '@le-space/aleph-bootstrap'
+
+const { ok, body } = await fetchAlephJson(`/api/v0/messages/${itemHash}`)
+```
+
 Without libp2p, `discoverAlephBootstrapMultiaddrsCached(options)` returns the
 remembered addresses at once and, when a refresh runs, a `refreshed` promise
 with the new list and what was `added` and `removed`:
