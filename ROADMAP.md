@@ -1,5 +1,24 @@
 # Roadmap
 
+## Unreleased — the widget's bundles are built for the browser again
+
+Every `@le-space/ui` from 0.13.0 to 0.13.3 breaks a Vite app's production
+build: `"isIPv4" is not exported by "__vite-browser-external"`. The widget's
+bundles inline core, browser and aleph-bootstrap. tsup builds for Node unless
+told otherwise, so it took the `node` variant of everything it inlined. Since
+aleph-bootstrap reads multiaddrs (#275), that includes `@chainsafe/is-ip`,
+which imports Node's `net`. It also included the Node variants of
+`uint8arrays`, `multiformats`' sha2 and `@libp2p/crypto`'s ed25519 and
+secp256k1 keys, which import `buffer` and `crypto`. An app polyfilling those
+two built, but ran browserify shims where WebCrypto belongs. Measured in
+simple-todo's main chapter on 2026-12-22.
+
+`build:publish` for `@le-space/ui` now passes `--platform browser`. The
+bundles import only `react`, `react/jsx-runtime` and `viem`.
+`test/browser-bundle.test.mjs` fails a build whose bundles load a Node builtin
+or a package `@le-space/ui` does not declare. The Node tests did not catch it
+before, because Node has `net`.
+
 ## 0.13.3 — an orbitdb-relay is on IPv6 again, on its own address
 
 Since 0.12.8 an orbitdb-relay kept off raw IPv6, because inbound IPv6 did not
@@ -29,6 +48,15 @@ set from `announce_public_ipv6` in the `/configure` payload or
 `runtime.announcePublicIpv6` in the pulled record
 (`configureOrbitdbRelaySetup({ announcePublicIpv6: false })` in
 `@le-space/core`).
+
+**A browser without IPv4, to test with** (#285). The runner action
+(`aleph-playwright-runner`) takes `ipv6_only_browser: true` and then starts a
+second browser server on the runner VM, in a network namespace with an IPv6
+route and no IPv4 address; its endpoint is the output `ipv6_only_ws_endpoint`.
+`playwright-runner-live-validation.yml` uses it with `ipv6_only` and
+`relay_multiaddrs`: it proves the cut from inside a page, then dials each
+relay address on its own and reports how far it got. The runner's proxy asks
+for the Bearer credential on every path, `/version` included.
 
 Not in this release: finding out by measurement whether a node passes IPv6
 (#284). `uc-go-peer` is unchanged.
