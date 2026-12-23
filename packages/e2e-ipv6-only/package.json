@@ -8,7 +8,8 @@
 	"scripts": {
 		"build": "node --check ./src/verdict.ts && node --check ./src/run.ts",
 		"test": "node --test ./test/verdict.test.ts",
-		"test:browser": "node --test ./test/probe-local.test.ts ./test/pair-local.test.ts",
+		"test:browser": "node --test ./test/probe-local.test.ts ./test/pair-local.test.ts ./test/phone-local.test.ts",
+		"phone-page": "node ./src/build-phone-page.ts",
 		"live": "node ./src/run.ts"
 	},
 	"devDependencies": {
@@ -22,6 +23,7 @@
 		"@multiformats/multiaddr": "^13.0.3",
 		"@playwright/test": "1.61.1",
 		"esbuild": "^0.28.2",
-		"libp2p": "^3.3.4"
+		"libp2p": "^3.3.4",
+		"qrcode-generator": "^1.5.2"
 	}
 }

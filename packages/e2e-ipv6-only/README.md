@@ -83,6 +83,19 @@ The evidence is in the run's artifact as `ipv6-only.json` and in its summary.
 | `NAMESPACE_EVIDENCE_PATH` | The guest's own measurements, copied into the result |
 | `OUTPUT_PATH` | Where the JSON result goes |
 
+## On a phone
+
+`pnpm phone-page <relay multiaddr> ...` writes `dist/phone.html`, one file that
+puts the same probe behind two buttons. It has to be served over https.
+
+- **Test this device**: what the network lets through, which WebRTC addresses
+  the browser offers, and how far it gets with each relay address.
+- **Test with a second device**: one device waits and shows a code, the other
+  opens it. They exchange a note through the relay, then directly.
+
+`?relay=<multiaddr>` takes the place of the addresses built in. The result can
+be copied; it names kinds of addresses, not the addresses.
+
 ## Tests
 
 `pnpm test` covers how results are judged. `pnpm test:browser` runs the page

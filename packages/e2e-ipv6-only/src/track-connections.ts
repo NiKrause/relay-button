@@ -5,9 +5,12 @@
 
 export const peerConnections: RTCPeerConnection[] = []
 
-globalThis.RTCPeerConnection = class extends globalThis.RTCPeerConnection {
-  constructor(configuration?: RTCConfiguration) {
-    super(configuration)
-    peerConnections.push(this)
+// A browser can have WebRTC switched off, as an iPhone in Lockdown Mode does.
+if (globalThis.RTCPeerConnection) {
+  globalThis.RTCPeerConnection = class extends globalThis.RTCPeerConnection {
+    constructor(configuration?: RTCConfiguration) {
+      super(configuration)
+      peerConnections.push(this)
+    }
   }
 }
