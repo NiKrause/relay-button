@@ -4,6 +4,7 @@
 //   node ./src/build-phone-page.ts <relay multiaddr> [<relay multiaddr> ...]
 
 import { mkdir, writeFile } from 'node:fs/promises'
+import { dirname } from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 
@@ -53,10 +54,10 @@ export async function buildPhonePage(relays: readonly string[]): Promise<string>
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const relays = process.argv.slice(2)
+  const relays = process.argv.slice(2).flatMap((entry) => entry.split(/[\s,]+/u)).filter(Boolean)
   if (relays.length === 0) throw new Error('Name at least one relay multiaddr ending in /p2p/<peer id>')
-  const directory = new URL('../dist/', import.meta.url)
-  await mkdir(directory, { recursive: true })
-  await writeFile(new URL('phone.html', directory), await buildPhonePage(relays))
-  process.stdout.write(`${fileURLToPath(new URL('phone.html', directory))}\n`)
+  const output = process.env.OUTPUT_PATH?.trim() || fileURLToPath(new URL('../dist/phone.html', import.meta.url))
+  await mkdir(dirname(output), { recursive: true })
+  await writeFile(output, await buildPhonePage(relays))
+  process.stdout.write(`${output}\n`)
 }

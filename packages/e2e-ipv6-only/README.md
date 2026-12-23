@@ -86,7 +86,11 @@ The evidence is in the run's artifact as `ipv6-only.json` and in its summary.
 ## On a phone
 
 `pnpm phone-page <relay multiaddr> ...` writes `dist/phone.html`, one file that
-puts the same probe behind two buttons. It has to be served over https.
+puts the same probe behind two buttons. It has to be served over https; the
+docs site carries one at
+[/relay-button/phone-test/](https://nikrause.github.io/relay-button/phone-test/),
+built by `docs-pages.yml` with the relays in the repository variable
+`PHONE_TEST_RELAYS`.
 
 - **Test this device**: what the network lets through, which WebRTC addresses
   the browser offers, and how far it gets with each relay address.
