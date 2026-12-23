@@ -4,11 +4,15 @@ import test from 'node:test'
 import {
   formatSummary,
   judgeCut,
+  judgePairs,
   judgeRun,
   judgeWay,
   parseCandidate,
   relayWay,
   summarizeCandidates,
+  type ExchangeResult,
+  type PairName,
+  type PairResult,
   type ReachCheck,
   type RelayDialResult,
   type RelayStep,
@@ -61,6 +65,8 @@ test('an address is sorted into the way it stands for', () => {
     'own address over IPv6',
   )
   assert.equal(relayWay('/ip4/192.0.2.1/tcp/24001/tls/sni/192-0-2-1.k51relay.libp2p.direct/ws/p2p/12D3KooWrelay'), 'other')
+  assert.equal(relayWay('/dns6/2001-db8--2.k51relay.libp2p.direct/tcp/9092/tls/ws/p2p/12D3KooWrelay'), 'own address over IPv6')
+  assert.equal(relayWay('/dns4/192-0-2-1.k51relay.libp2p.direct/tcp/24001/tls/ws/p2p/12D3KooWrelay'), 'other')
   assert.equal(relayWay('/ip4/192.0.2.1/udp/9095/webrtc-direct/certhash/uEi/p2p/12D3KooWrelay'), 'other')
 })
 
@@ -83,13 +89,49 @@ test('a run needs a proven cut and at least one way that passed', () => {
     ipv6Only: null,
     control: null,
   })
-  assert.equal(judgeRun({ cut: proven, relay: [way('passed'), way('not checked')], error: null }), true)
-  assert.equal(judgeRun({ cut: proven, relay: [way('not checked'), way('not checked')], error: null }), false)
-  assert.equal(judgeRun({ cut: proven, relay: [way('passed'), way('failed')], error: null }), false)
-  assert.equal(judgeRun({ cut: proven, relay: [way('relay not reachable at all')], error: null }), false)
-  assert.equal(judgeRun({ cut: { ...proven, verdict: { proven: false, problems: ['x'] } }, relay: [way('passed')], error: null }), false)
-  assert.equal(judgeRun({ cut: null, relay: [way('passed')], error: null }), false)
-  assert.equal(judgeRun({ cut: proven, relay: [way('passed')], error: 'stopped' }), false)
+  assert.equal(judgeRun({ cut: proven, relay: [way('passed'), way('not checked')], pairs: [], error: null }), true)
+  assert.equal(judgeRun({ cut: proven, relay: [way('not checked'), way('not checked')], pairs: [], error: null }), false)
+  assert.equal(judgeRun({ cut: proven, relay: [way('passed'), way('failed')], pairs: [], error: null }), false)
+  assert.equal(judgeRun({ cut: proven, relay: [way('relay not reachable at all')], pairs: [], error: null }), false)
+  assert.equal(judgeRun({ cut: { ...proven, verdict: { proven: false, problems: ['x'] } }, relay: [way('passed')], pairs: [], error: null }), false)
+  assert.equal(judgeRun({ cut: null, relay: [way('passed')], pairs: [], error: null }), false)
+  assert.equal(judgeRun({ cut: proven, relay: [way('passed')], pairs: [], error: 'stopped' }), false)
+})
+
+const pairOf = (pair: PairName, relayed: boolean): PairResult => {
+  const ok: ExchangeResult = { ok: true, connectMs: 5, exchangeMs: 6, limited: true, error: null }
+  const bad: ExchangeResult = { ok: false, connectMs: 5, exchangeMs: null, limited: null, error: 'connect: timeout' }
+  return {
+    pair,
+    setupError: null,
+    exchange: { throughRelay: relayed ? ok : bad, direct: bad, path: null },
+    received: relayed ? ['note'] : [],
+  }
+}
+
+test('a pair passes through the relay; a direct connection that fails is reported, not judged', () => {
+  const [passed] = judgePairs([pairOf('without IPv4 dials', true)])
+  assert.deepEqual([passed?.status, passed?.direct], ['passed', 'did not connect'])
+
+  const failed = judgePairs([pairOf('without IPv4 dials', false), pairOf('control pair', true)])
+  assert.deepEqual(failed.map((entry) => entry.status), ['failed', 'passed'])
+  assert.equal(failed[0]?.reason, 'connect: timeout')
+
+  const everywhere = judgePairs([pairOf('without IPv4 is dialled', false), pairOf('control pair', false)])
+  assert.deepEqual(everywhere.map((entry) => entry.status), ['fails with IPv4 too', 'failed'])
+
+  // An answer without the other side having the note, or over a connection
+  // that did not go through the relay, is not a pass.
+  assert.equal(judgePairs([{ ...pairOf('control pair', true), received: [] }])[0]?.status, 'failed')
+  const unrelayed = pairOf('control pair', true)
+  if (unrelayed.exchange) unrelayed.exchange.throughRelay.limited = false
+  assert.equal(judgePairs([unrelayed])[0]?.status, 'failed')
+
+  const cut = { ipv6Only: [], control: [], verdict: { proven: true, problems: [] } }
+  const relay = [{ verdict: { way: 'proxy name' as const, address: 'x', status: 'passed' as const, reason: null }, ipv6Only: null, control: null }]
+  const pairs = (verdicts: ReturnType<typeof judgePairs>) => [{ way: 'proxy name' as const, address: 'x', results: [], verdicts }]
+  assert.equal(judgeRun({ cut, relay, pairs: pairs(failed), error: null }), false)
+  assert.equal(judgeRun({ cut, relay, pairs: pairs(judgePairs([pairOf('control pair', true)])), error: null }), true)
 })
 
 test('candidates are counted by address family and type', () => {
@@ -128,6 +170,7 @@ test('the summary names what was not checked instead of leaving it out', () => {
       { verdict: judgeWay('proxy name', '/dns6/relay.2n6.me/tcp/443/tls/ws/p2p/12D3KooWrelay', dial(), dial()), ipv6Only: dial(), control: dial() },
       { verdict: judgeWay('own address over IPv6', null, null, null), ipv6Only: null, control: null },
     ],
+    pairs: [{ way: 'proxy name', address: 'x', results: [pairOf('without IPv4 dials', true)], verdicts: judgePairs([pairOf('without IPv4 dials', true)]) }],
     passed: true,
     error: null,
   })
@@ -135,5 +178,6 @@ test('the summary names what was not checked instead of leaving it out', () => {
   assert.match(text, /proxy name \| passed/)
   assert.match(text, /own address over IPv6 \| not checked/)
   assert.match(text, /seen as 2001:db8::2/)
+  assert.match(text, /without IPv4 dials \| passed, 5 \+ 6 ms \| did not connect: connect: timeout/)
   assert.match(text, /Chromium 140\.0\.1\.2 without IPv4/)
 })

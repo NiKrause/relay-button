@@ -8,6 +8,7 @@ on:
       - 'docs/docusaurus/**'
       - '.github/workflows/docs-pages.yml'
       - 'README.md'
+      - 'packages/e2e-ipv6-only/src/**'
   workflow_dispatch:
 
 permissions:
@@ -42,6 +43,20 @@ jobs:
 
       - name: Build docs
         run: pnpm docs:build
+
+      # A page to open on a phone: how far does this device get with a relay?
+      # Served beside the docs, at /relay-button/phone-test/. The relays it
+      # dials change with a redeploy: set the repository variable
+      # PHONE_TEST_RELAYS, or open the page with ?relay=<multiaddr>.
+      - name: Build the phone connection test
+        env:
+          OUTPUT_PATH: ${{ github.workspace }}/docs/docusaurus/build/phone-test/index.html
+          RELAYS: >-
+            ${{ vars.PHONE_TEST_RELAYS ||
+            '/dns4/venture-bleak-artwork-spoon.2n6.me/tcp/443/tls/ws/p2p/12D3KooWMrTF8QB5tdtVvJ8ceAMs8N6yCzQy2p3Smhkr8TTrYdwX
+            /ip6/2a0f:8003:1:37:3:f242:f034:e941/tcp/9092/tls/sni/2a0f-8003-1-37-3-f242-f034-e941.k51qzi5uqu5dkn1rd1vb3ouy6geqhxse19gqngi68tiqar4xodstifvwuuy6xe.libp2p.direct/ws/p2p/12D3KooWMrTF8QB5tdtVvJ8ceAMs8N6yCzQy2p3Smhkr8TTrYdwX
+            /ip4/45.144.209.37/tcp/24433/tls/sni/45-144-209-37.k51qzi5uqu5dkn1rd1vb3ouy6geqhxse19gqngi68tiqar4xodstifvwuuy6xe.libp2p.direct/ws/p2p/12D3KooWMrTF8QB5tdtVvJ8ceAMs8N6yCzQy2p3Smhkr8TTrYdwX' }}
+        run: pnpm --filter @le-space/e2e-ipv6-only phone-page "$RELAYS"
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5

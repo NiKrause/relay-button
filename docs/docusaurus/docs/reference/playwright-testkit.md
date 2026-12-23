@@ -158,10 +158,12 @@ const withoutIpv4 = await chromium.connect(process.env.IPV6_ONLY_WS_ENDPOINT!, {
 proves the cut from inside a page (IPv6 targets reached, IPv4 targets not,
 and the browser beside it reaching the IPv4 ones), then dials each relay
 address on its own and reports how far it got: WebSocket, handshake, identify,
-ping, reservation. Dispatch `playwright-runner-live-validation.yml` with
+ping, reservation. Over each way that passed, two browsers then exchange a note
+through the relay, with the browser without IPv4 once dialling and once being
+dialled. Dispatch `playwright-runner-live-validation.yml` with
 `ipv6_only` and `relay_multiaddrs` to run it.
 
-Three things to keep in mind when reading a result:
+Four things to keep in mind when reading a result:
 
 - A browser opens `/dns4/<name>/…` and `/dns6/<name>/…` as the same URL and
   chooses the address family itself. Only the cut says the connection went
@@ -169,6 +171,8 @@ Three things to keep in mind when reading a result:
 - There is no translator for IPv4 hosts in the namespace. A name with only an
   IPv4 record is unreachable there, which is stricter than most mobile
   networks.
+- The direct WebRTC connection between the two browsers is reported and does not
+  decide the run: both are on one VM, which two phones are not.
 - The browser is Chromium on Linux. A pass narrows down where a phone fails;
   it does not show that a phone connects.
 

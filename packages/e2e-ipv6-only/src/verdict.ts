@@ -118,6 +118,10 @@ export function relayWay(address: string): RelayWay {
   if (/^\/ip6\/[^/]+\/tcp\/\d+\/tls\/sni\/[^/]+\.libp2p\.direct\/ws(?:\/|$)/u.test(address)) {
     return 'own address over IPv6'
   }
+  // The same socket under its certificate's name. The name says which address
+  // it stands for: four numbers joined by dashes are an IPv4 one.
+  const direct = /^\/dns([46])?\/([^/.]+)\.[^/]+\.libp2p\.direct\/tcp\/\d+\/(?:tls\/ws|wss)(?:\/|$)/u.exec(address)
+  if (direct) return direct[1] !== '4' && !/^\d+(?:-\d+){3}$/u.test(direct[2] ?? '') ? 'own address over IPv6' : 'other'
   if (/^\/dns[46]?\/[^/]+\/tcp\/\d+\/(?:tls\/ws|wss)(?:\/|$)/u.test(address)) return 'proxy name'
   return 'other'
 }
@@ -168,6 +172,78 @@ export function judgeWay(
   return { way, address, status: 'failed', reason }
 }
 
+export interface ExchangeResult {
+  ok: boolean
+  connectMs: number
+  exchangeMs: number | null
+  /** Whether libp2p treats the connection as a relayed, limited one. */
+  limited: boolean | null
+  error: string | null
+}
+
+export interface DirectPath {
+  local: { address: string | null; type: string } | null
+  remote: { address: string | null; type: string } | null
+  localCandidates: string[]
+  remoteCandidates: string[]
+}
+
+export interface PairExchange {
+  throughRelay: ExchangeResult
+  direct: ExchangeResult
+  path: DirectPath | null
+}
+
+export type PairName = 'without IPv4 dials' | 'without IPv4 is dialled' | 'control pair'
+
+export interface PairResult {
+  pair: PairName
+  /** Why the browsers never got to dial each other, when they did not. */
+  setupError: string | null
+  exchange: PairExchange | null
+  /** The notes the dialled browser says it got. */
+  received: string[]
+}
+
+export type PairStatus = 'passed' | 'failed' | 'fails with IPv4 too'
+
+export interface PairVerdict {
+  pair: PairName
+  status: PairStatus
+  reason: string | null
+  /** Measured, not judged: both browsers run on one VM. */
+  direct: 'connected' | 'did not connect' | 'not reached'
+}
+
+export function pairPassed(result: PairResult): boolean {
+  return result.exchange?.throughRelay.ok === true && result.exchange.throughRelay.limited === true && result.received.length > 0
+}
+
+/**
+ * Two browsers pass when a note and its answer went through the relay. When
+ * two browsers with IPv4 cannot do that either, the result says so.
+ */
+export function judgePairs(results: readonly PairResult[]): PairVerdict[] {
+  const control = results.find((entry) => entry.pair === 'control pair')
+  return results.map((entry) => {
+    const direct = !entry.exchange ? 'not reached' : entry.exchange.direct.ok ? 'connected' : 'did not connect'
+    if (pairPassed(entry)) return { pair: entry.pair, status: 'passed', reason: null, direct }
+    const reason =
+      entry.setupError ??
+      entry.exchange?.throughRelay.error ??
+      (entry.received.length === 0 ? 'the dialled browser got no note' : 'the connection did not go through the relay')
+    const everywhere = entry !== control && control !== undefined && !pairPassed(control)
+    return { pair: entry.pair, status: everywhere ? 'fails with IPv4 too' : 'failed', reason, direct }
+  })
+}
+
+export interface PairsEvidence {
+  way: RelayWay
+  address: string
+  results: PairResult[]
+  verdicts: PairVerdict[]
+}
+
 export interface RunEvidence {
   startedAt: string
   finishedAt: string | null
@@ -190,19 +266,23 @@ export interface RunEvidence {
     ipv6Only: RelayDialResult | null
     control: RelayDialResult | null
   }>
+  /** Two browsers through the relay, for every way in that passed. */
+  pairs: PairsEvidence[]
   passed: boolean
   error: string | null
 }
 
 /**
- * The run passes when the cut is proven and no way in failed. A way that was
+ * The run passes when the cut is proven and neither a way in nor a pair of
+ * browsers failed. A way that was
  * not checked does not fail the run, but at least one has to have passed:
  * a run that checked nothing is not a green one.
  */
-export function judgeRun(evidence: Pick<RunEvidence, 'cut' | 'relay' | 'error'>): boolean {
+export function judgeRun(evidence: Pick<RunEvidence, 'cut' | 'relay' | 'pairs' | 'error'>): boolean {
   if (evidence.error || !evidence.cut?.verdict.proven) return false
   const statuses = evidence.relay.map((entry) => entry.verdict.status)
   if (statuses.some((status) => status === 'failed' || status === 'relay not reachable at all')) return false
+  if (evidence.pairs.some((entry) => entry.verdicts.some((verdict) => verdict.status !== 'passed'))) return false
   return statuses.includes('passed')
 }
 
@@ -243,6 +323,22 @@ export function formatSummary(evidence: RunEvidence): string {
       lines.push(
         `| ${cell(entry.verdict.way)} | ${cell(result)} | ${cell(steps)} | ${cell(entry.ipv6Only?.observedAddress ?? '')} |`,
       )
+    }
+  }
+
+  if (evidence.pairs.length > 0) {
+    lines.push('', '### Two browsers through the relay', '')
+    lines.push('| Way | Pair | Note and answer through the relay | Direct WebRTC (measured, not judged) | Addresses used |', '|---|---|---|---|---|')
+    for (const entry of evidence.pairs) {
+      for (const verdict of entry.verdicts) {
+        const exchange = entry.results.find((result) => result.pair === verdict.pair)?.exchange
+        const time = (result: ExchangeResult) => `${result.connectMs} + ${result.exchangeMs ?? '?'} ms`
+        const relayed = verdict.status === 'passed' && exchange ? `passed, ${time(exchange.throughRelay)}` : `${verdict.status}: ${verdict.reason ?? ''}`
+        const direct = exchange ? `${verdict.direct}${exchange.direct.ok ? `, ${time(exchange.direct)}` : `: ${exchange.direct.error ?? ''}`}` : verdict.direct
+        const end = (side: DirectPath['local']) => (side ? `${side.address ?? 'hidden'} (${side.type})` : '?')
+        const path = exchange?.path?.local ? `${end(exchange.path.local)} to ${end(exchange.path.remote)}` : ''
+        lines.push(`| ${[entry.way, verdict.pair, relayed, direct, path].map(cell).join(' | ')} |`)
+      }
     }
   }
 
