@@ -335,8 +335,11 @@ const list = await discoverAlephBootstrapMultiaddrs()
 
 By default, discovery:
 
-- queries `https://api.aleph.im/api/v0/posts.json` (`apiHost` changes the
-  host)
+- queries `/api/v0/posts.json` on `https://api.aleph.im`, and on
+  `https://api2.aleph.im` and `https://api3.aleph.im` when the one before cannot
+  be reached, answers 408, 429 or 5xx, or is silent for 4 s (`apiHosts` sets
+  another list, `apiHost` a single host). A page with a Content-Security-Policy
+  has to allow each of them in `connect-src`
 - loads only `relay-bootstrap-v2` posts
 - skips a legacy `relay-bootstrap` record, or one of another type, and reads
   on; `onUnsupportedPost` is told which record was skipped and why

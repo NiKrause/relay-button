@@ -4,6 +4,19 @@ import { peerIdFromString } from "@libp2p/peer-id";
 import { multiaddr } from "@multiformats/multiaddr";
 
 export const DEFAULT_ALEPH_API_HOST = "https://api.aleph.im";
+/**
+ * The API hosts a lookup asks, in this order. They hold the same messages;
+ * `api3` is a node of its own, the other two share a backend.
+ */
+export const DEFAULT_ALEPH_API_HOSTS: readonly string[] = [
+  DEFAULT_ALEPH_API_HOST,
+  "https://api2.aleph.im",
+  "https://api3.aleph.im",
+];
+/** A host silent for this long gets company: the next one is asked beside it. */
+export const DEFAULT_ALEPH_HEDGE_AFTER_MS = 4_000;
+/** A host is given up after this long. */
+export const DEFAULT_ALEPH_REQUEST_TIMEOUT_MS = 30_000;
 export const DEFAULT_ALEPH_BOOTSTRAP_CHANNEL = "simple-todo";
 export const DEFAULT_ALEPH_BOOTSTRAP_REF = "simple-todo-bootstrap";
 export const DEFAULT_ALEPH_BOOTSTRAP_POST_TYPE = "relay-bootstrap-v2";
@@ -104,8 +117,35 @@ export interface RelayBootstrapPostRecord {
   content: RelayBootstrapContent | null;
 }
 
-export interface DiscoverAlephBootstrapOptions {
+/** Which Aleph API hosts to ask, and how long to wait for each. */
+export interface AlephRequestOptions {
+  /** Ask this host and no other. */
   apiHost?: string;
+  /**
+   * The hosts to ask, in order: the next one when a host cannot be reached,
+   * answers 408, 429 or 5xx, or stays silent for `hedgeAfterMs`. Ignored when
+   * `apiHost` is given. Default {@link DEFAULT_ALEPH_API_HOSTS}. A page with a
+   * Content-Security-Policy has to allow each of them in `connect-src`.
+   */
+  apiHosts?: readonly string[];
+  /** Default 4 s. */
+  hedgeAfterMs?: number;
+  /** For each host, its answer read to the end. Default 30 s. */
+  requestTimeoutMs?: number;
+  fetch?: typeof fetch;
+}
+
+/** An answer from Aleph: any status but 408, 429 and 5xx, which count as no answer. */
+export interface AlephJsonResponse<T = unknown> {
+  /** The host that answered. */
+  host: string;
+  ok: boolean;
+  status: number;
+  /** The parsed answer; `null` when it is not `ok`. */
+  body: T | null;
+}
+
+export interface DiscoverAlephBootstrapOptions extends AlephRequestOptions {
   channel?: string;
   ref?: string;
   page?: number;
@@ -166,7 +206,6 @@ export interface DiscoverAlephBootstrapOptions {
    * consumer — but a consumer whose relay went missing wants to see this.
    */
   onUnsupportedPost?: (skipped: { hash: string | null | undefined; reason: string }) => void;
-  fetch?: typeof fetch;
 }
 
 export interface FilterPublicMultiaddrsOptions {
@@ -1404,47 +1443,136 @@ export async function verifyRelayBootstrapDualKeyContent(
   return { ok: errors.length === 0, errors };
 }
 
+function alephHosts(options: AlephRequestOptions): readonly string[] {
+  if (options.apiHost) return [options.apiHost];
+  return options.apiHosts?.length ? options.apiHosts : DEFAULT_ALEPH_API_HOSTS;
+}
+
+/**
+ * GET a path of Aleph's API as JSON, from the first host that answers.
+ *
+ * One host is not enough on every network: an iPhone on a mobile network could
+ * not load `api.aleph.im` and so knew no relay, while it reached the relay
+ * itself. A host that fails is followed by the next at once. One that stays
+ * silent keeps its request, and the next is asked beside it, so a slow network
+ * is not cut off. The first answer wins and ends the other requests.
+ *
+ * An answer such as 404 is an answer, and is returned. Rejects when no host
+ * answered: with the error itself for a single host, else with an
+ * `AggregateError` that holds one per host.
+ */
+export async function fetchAlephJson<T = unknown>(
+  path: string,
+  options: AlephRequestOptions = {},
+): Promise<AlephJsonResponse<T>> {
+  const fetchImpl = options.fetch ?? globalThis.fetch?.bind(globalThis);
+  if (typeof fetchImpl !== "function") {
+    throw new Error("A fetch implementation is required to query Aleph.");
+  }
+  const hosts = alephHosts(options);
+  const hedgeAfterMs = options.hedgeAfterMs ?? DEFAULT_ALEPH_HEDGE_AFTER_MS;
+  const requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_ALEPH_REQUEST_TIMEOUT_MS;
+
+  async function ask(host: string, controller: AbortController): Promise<AlephJsonResponse<T>> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timedOut = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        const error = new Error(`${host} did not answer within ${requestTimeoutMs} ms`);
+        reject(error);
+        controller.abort(error);
+      }, requestTimeoutMs);
+    });
+    const answered = (async () => {
+      const response = await fetchImpl(new URL(path, host).toString(), {
+        method: "GET",
+        headers: { accept: "application/json" },
+        signal: controller.signal,
+      });
+      if (response.status === 408 || response.status === 429 || response.status >= 500) {
+        throw new Error(`${host} answered ${response.status}`);
+      }
+      const body = response.ok ? ((await response.json()) as T) : null;
+      return { host, ok: response.ok, status: response.status, body };
+    })();
+    try {
+      return await Promise.race([answered, timedOut]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  return new Promise((resolve, reject) => {
+    const errors: unknown[] = [];
+    const controllers: AbortController[] = [];
+    let hedge: ReturnType<typeof setTimeout> | undefined;
+    let settled = false;
+
+    const askNext = (): void => {
+      clearTimeout(hedge);
+      const index = controllers.length;
+      if (settled || index >= hosts.length) return;
+      const controller = new AbortController();
+      controllers.push(controller);
+      if (index + 1 < hosts.length) hedge = setTimeout(askNext, hedgeAfterMs);
+      ask(hosts[index], controller).then(
+        (answer) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(hedge);
+          for (const other of controllers) if (other !== controller) other.abort();
+          resolve(answer);
+        },
+        (error) => {
+          if (settled) return;
+          errors[index] = error;
+          if (Object.keys(errors).length === hosts.length) {
+            settled = true;
+            reject(
+              hosts.length === 1
+                ? error
+                : new AggregateError(errors, `No Aleph API host answered: ${errors.map(String).join("; ")}`),
+            );
+            return;
+          }
+          askNext();
+        },
+      );
+    };
+    askNext();
+  });
+}
+
 export async function fetchAlephBootstrapPosts(
   options: DiscoverAlephBootstrapOptions = {},
 ): Promise<RelayBootstrapPostRecord[]> {
-  const fetchImpl = options.fetch ?? globalThis.fetch?.bind(globalThis);
-  if (typeof fetchImpl !== "function") {
-    throw new Error(
-      "A fetch implementation is required to query Aleph bootstrap posts.",
-    );
-  }
+  return (await fetchAlephBootstrapPage(options)).posts;
+}
 
-  const url = new URL(
-    "/api/v0/posts.json",
-    options.apiHost ?? DEFAULT_ALEPH_API_HOST,
-  );
-  url.searchParams.set(
-    "channels",
-    options.channel ?? DEFAULT_ALEPH_BOOTSTRAP_CHANNEL,
-  );
-  url.searchParams.set("refs", options.ref ?? DEFAULT_ALEPH_BOOTSTRAP_REF);
-  url.searchParams.set("types", DEFAULT_ALEPH_BOOTSTRAP_POST_TYPE);
-  url.searchParams.set(
-    "pagination",
-    String(options.pagination ?? DEFAULT_BOOTSTRAP_PAGINATION),
-  );
-  url.searchParams.set("page", String(options.page ?? 1));
-
-  const response = await fetchImpl(url.toString(), {
-    method: "GET",
-    headers: { accept: "application/json" },
+/** One page of the list, and the host it came from. */
+async function fetchAlephBootstrapPage(
+  options: DiscoverAlephBootstrapOptions,
+): Promise<{ host: string; posts: RelayBootstrapPostRecord[] }> {
+  const query = new URLSearchParams({
+    channels: options.channel ?? DEFAULT_ALEPH_BOOTSTRAP_CHANNEL,
+    refs: options.ref ?? DEFAULT_ALEPH_BOOTSTRAP_REF,
+    types: DEFAULT_ALEPH_BOOTSTRAP_POST_TYPE,
+    pagination: String(options.pagination ?? DEFAULT_BOOTSTRAP_PAGINATION),
+    page: String(options.page ?? 1),
   });
-  if (!response.ok) {
-    throw new Error(`Aleph bootstrap post lookup failed: ${response.status}`);
+  const { host, ok, status, body } = await fetchAlephJson<AlephPostsResponse>(
+    `/api/v0/posts.json?${query}`,
+    options,
+  );
+  if (!ok) {
+    throw new Error(`Aleph bootstrap post lookup failed: ${status}`);
   }
 
-  const payload = (await response.json()) as AlephPostsResponse;
-  const posts = (payload.posts ?? [])
+  const posts = (body?.posts ?? [])
     .map((entry) => normalizeRelayBootstrapPostRecord(entry))
     .filter((entry): entry is RelayBootstrapPostRecord => entry != null)
     .sort((left, right) => compareRelayBootstrapPostRecency(right, left));
 
-  return usableRelayBootstrapPosts(posts, options.onUnsupportedPost);
+  return { host, posts: usableRelayBootstrapPosts(posts, options.onUnsupportedPost) };
 }
 
 /**
@@ -1775,14 +1903,18 @@ export async function discoverAlephBootstrapRecords(
   const maxPages = Math.max(1, options.maxPages ?? DEFAULT_BOOTSTRAP_MAX_PAGES);
   const collectedPosts: RelayBootstrapPostRecord[] = [];
   const verdicts: RelayBootstrapVerdicts = new WeakMap();
+  let apiHosts = alephHosts(options);
 
   for (let offset = 0; offset < maxPages; offset += 1) {
     const page = startPage + offset;
-    const pagePosts = await fetchAlephBootstrapPosts({
+    const { host, posts: pagePosts } = await fetchAlephBootstrapPage({
       ...options,
+      apiHosts,
       page,
       pagination,
     });
+    // the next page is asked of the host that answered this one
+    apiHosts = [host, ...apiHosts.filter((other) => other !== host)];
     collectedPosts.push(...pagePosts);
 
     const trustedPosts = await selectTrustedRelayBootstrapPostsWith(
@@ -2217,13 +2349,33 @@ export interface AlephBootstrapDiscoveryInit extends DiscoverAlephBootstrapCache
    * 0 turns it off.
    */
   refreshIfSilentMs?: number;
+  /**
+   * How long to wait before asking Aleph again after a lookup that failed, or
+   * that left the app without any relay to dial; the last value repeats.
+   * Default 2 s, 5 s, 15 s, 30 s, 60 s, then every 5 min. A pending wait ends
+   * early when the device comes online or the page is shown again. An empty
+   * list turns it off.
+   */
+  retryDelaysMs?: readonly number[];
 }
+
+export const DEFAULT_ALEPH_RETRY_DELAYS_MS: readonly number[] = [
+  2_000, 5_000, 15_000, 30_000, 60_000, 300_000,
+];
+
+/**
+ * libp2p dials a peer's addresses one after the other, each for up to 6 s, and
+ * by default stops after 10 s in all. Two addresses that hang then use up the
+ * time of the ones behind them. The time a relay gets grows with its addresses.
+ */
+const DIAL_TIME_PER_ADDRESS_MS = 7_000;
+const MIN_DIAL_TIME_MS = 10_000;
 
 /** What the service needs from libp2p's components. */
 interface AlephBootstrapDiscoveryComponents {
   peerStore: { merge(peerId: unknown, data: unknown): Promise<unknown> };
   connectionManager: {
-    openConnection(peerId: unknown): Promise<unknown>;
+    openConnection(peerId: unknown, options?: { signal?: AbortSignal }): Promise<unknown>;
     getConnections(peerId?: unknown): unknown[];
   };
   logger?: { forComponent(name: string): ((...args: unknown[]) => void) & { error?: (...args: unknown[]) => void } };
@@ -2239,6 +2391,11 @@ function groupMultiaddrsByPeer(addrs: readonly string[]): Map<string, string[]> 
   return groups;
 }
 
+/** The page's document, where there is one: this module also runs in Node. */
+function pageDocument(): (EventTarget & { visibilityState?: string }) | undefined {
+  return (globalThis as { document?: EventTarget & { visibilityState?: string } }).document;
+}
+
 class AlephBootstrapDiscovery extends EventTarget {
   readonly [PEER_DISCOVERY_SYMBOL] = this;
   readonly [SERVICE_CAPABILITIES_SYMBOL] = ["@libp2p/peer-discovery"];
@@ -2247,6 +2404,9 @@ class AlephBootstrapDiscovery extends EventTarget {
   private started = false;
   private trustedOwnersReported = false;
   private silenceTimer: ReturnType<typeof setTimeout> | undefined;
+  private retryTimer: ReturnType<typeof setTimeout> | undefined;
+  private failedLookups = 0;
+  private known: readonly string[] = [];
   private readonly components: AlephBootstrapDiscoveryComponents;
   private readonly init: AlephBootstrapDiscoveryInit;
   private readonly cache: AlephRelayCache;
@@ -2267,6 +2427,8 @@ class AlephBootstrapDiscovery extends EventTarget {
 
   start(): void {
     this.started = true;
+    globalThis.addEventListener?.("online", this.retryNow);
+    pageDocument()?.addEventListener("visibilitychange", this.retryNow);
   }
 
   afterStart(): void {
@@ -2277,6 +2439,10 @@ class AlephBootstrapDiscovery extends EventTarget {
     this.started = false;
     clearTimeout(this.silenceTimer);
     this.silenceTimer = undefined;
+    clearTimeout(this.retryTimer);
+    this.retryTimer = undefined;
+    globalThis.removeEventListener?.("online", this.retryNow);
+    pageDocument()?.removeEventListener("visibilitychange", this.retryNow);
   }
 
   /**
@@ -2307,6 +2473,7 @@ class AlephBootstrapDiscovery extends EventTarget {
     this.reportTrustedOwners();
     const options = { ...this.init, cache: this.cache };
     const { addrs, refreshed } = await discoverAlephBootstrapMultiaddrsCached(options);
+    this.known = addrs;
     this.log("%d remembered relay addresses", addrs.length);
     await this.announce(addrs);
     if (refreshed) {
@@ -2318,18 +2485,51 @@ class AlephBootstrapDiscovery extends EventTarget {
     this.silenceTimer = setTimeout(() => {
       if (!this.started || this.connectedToAny(addrs)) return;
       this.log("no remembered relay answered within %d ms; asking Aleph", silentMs);
-      this.follow(refreshAlephRelayCache(options, addrs));
+      this.askAleph();
     }, silentMs);
   }
 
-  private follow(refresh: Promise<RelayRefreshResult>): void {
-    refresh
-      .then((result) => {
-        this.log("Aleph lists %d relay addresses (%d new)", result.addrs.length, result.added.length);
-        return this.announce(result.addrs);
-      })
-      .catch((error) => this.log("refreshing relays from Aleph failed - %s", String(error)));
+  private askAleph(): void {
+    this.follow(refreshAlephRelayCache({ ...this.init, cache: this.cache }, this.known));
   }
+
+  private follow(refresh: Promise<RelayRefreshResult>): void {
+    refresh.then(
+      (result) => {
+        this.log("Aleph lists %d relay addresses (%d new)", result.addrs.length, result.added.length);
+        if (result.addrs.length === 0) return this.retryLater();
+        this.known = result.addrs;
+        this.failedLookups = 0;
+        return this.announce(result.addrs);
+      },
+      (error) => {
+        this.log("refreshing relays from Aleph failed - %s", String(error));
+        this.retryLater();
+      },
+    ).catch((error) => this.log("announcing relays failed - %s", String(error)));
+  }
+
+  /** Without this, one failed lookup at the start leaves an app without a relay until it is reloaded. */
+  private retryLater(): void {
+    const delays = this.init.retryDelaysMs ?? DEFAULT_ALEPH_RETRY_DELAYS_MS;
+    if (!this.started || delays.length === 0) return;
+    const delayMs = delays[Math.min(this.failedLookups, delays.length - 1)];
+    this.failedLookups += 1;
+    this.log("asking Aleph again in %d ms", delayMs);
+    clearTimeout(this.retryTimer);
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = undefined;
+      this.askAleph();
+    }, delayMs);
+  }
+
+  /** The network is back, or the page is: do not sit out the wait. */
+  private readonly retryNow = (): void => {
+    if (this.retryTimer === undefined || pageDocument()?.visibilityState === "hidden") return;
+    clearTimeout(this.retryTimer);
+    this.retryTimer = undefined;
+    this.askAleph();
+  };
 
   private connectedToAny(addrs: readonly string[]): boolean {
     const wanted = new Set(groupMultiaddrsByPeer(addrs).keys());
@@ -2362,7 +2562,11 @@ class AlephBootstrapDiscovery extends EventTarget {
       if (!this.started) return;
       this.dispatchEvent(new CustomEvent("peer", { detail: { id, multiaddrs } }));
       this.components.connectionManager
-        .openConnection(id)
+        .openConnection(id, {
+          signal: AbortSignal.timeout(
+            Math.max(MIN_DIAL_TIME_MS, multiaddrs.length * DIAL_TIME_PER_ADDRESS_MS),
+          ),
+        })
         .then(() => this.cache.recordSuccess(peerIdString))
         .catch((error) => {
           this.log("could not dial relay %s - %s", peerIdString, String(error));

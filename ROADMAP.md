@@ -1,6 +1,6 @@
 # Roadmap
 
-## Unreleased — the widget's bundles are built for the browser again
+## Unreleased — relays are found when Aleph's first host is not, and the widget's bundles are built for the browser again
 
 Every `@le-space/ui` from 0.13.0 to 0.13.3 breaks a Vite app's production
 build: `"isIPv4" is not exported by "__vite-browser-external"`. The widget's
@@ -18,6 +18,23 @@ bundles import only `react`, `react/jsx-runtime` and `viem`.
 `test/browser-bundle.test.mjs` fails a build whose bundles load a Node builtin
 or a package `@le-space/ui` does not declare. The Node tests did not catch it
 before, because Node has `net`.
+
+**One failed request no longer leaves an app without a relay.** An iPhone on a
+mobile network could not load `api.aleph.im` ("Load failed") and found no relay
+on 2026-12-23, while a test page on the same phone reached the relay itself.
+`@le-space/aleph-bootstrap` asked one host, once.
+
+- Every lookup now goes on to `api2.aleph.im` and `api3.aleph.im` when a host
+  fails, and asks the next one beside a host that is silent for 4 s. A page with
+  a Content-Security-Policy has to allow all three in `connect-src`; without
+  that, it behaves as before. `apiHost` still asks one host only.
+- `alephBootstrapDiscovery` repeats a lookup that failed or found no relay, with
+  growing pauses, and at once when the device comes online or the page is shown
+  again.
+- It gives a relay's dial time for each of its addresses. libp2p stops after
+  10 s in all, so two addresses that hang kept the ones behind them, the relay's
+  own IPv6 address among them, from being tried.
+- `fetchAlephJson` is exported for an app's own reads of Aleph's API.
 
 ## 0.13.3 — an orbitdb-relay is on IPv6 again, on its own address
 
