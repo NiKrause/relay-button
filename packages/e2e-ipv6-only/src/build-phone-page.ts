@@ -1,7 +1,7 @@
 // Writes the phone page as one HTML file. It has to be served over https:
 // a browser hands out neither WebRTC nor the clipboard to a local file.
 //
-//   node ./src/build-phone-page.ts <relay multiaddr> [<relay multiaddr> ...]
+//   node ./src/build-phone-page.ts
 
 import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
@@ -9,6 +9,14 @@ import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 
 import { build } from 'esbuild'
+
+import { RELAY_OWNERS, registeredRelays } from './find-relays.ts'
+
+/** The relays that ran when the page was built, for a phone Aleph does not answer. */
+export interface KnownRelays {
+  relays: readonly string[]
+  foundOn: string
+}
 
 const STYLE = `
 :root{color-scheme:light dark}
@@ -19,7 +27,7 @@ li::before{content:"\\2013";display:inline-block;width:1.6rem}li.ok::before{cont
 #code{background:#fff;max-width:20rem}#code svg{display:block;width:100%;height:auto}pre{white-space:pre-wrap;overflow-wrap:anywhere}
 [hidden]{display:none}`
 
-export async function buildPhonePage(relays: readonly string[]): Promise<string> {
+export async function buildPhonePage(known: KnownRelays, owners: readonly string[] = RELAY_OWNERS): Promise<string> {
   const result = await build({
     entryPoints: [fileURLToPath(new URL('./phone-page.ts', import.meta.url))],
     bundle: true,
@@ -27,7 +35,7 @@ export async function buildPhonePage(relays: readonly string[]): Promise<string>
     format: 'esm',
     platform: 'browser',
     target: ['es2022', 'safari16'],
-    define: { __RELAYS__: JSON.stringify(relays) },
+    define: { __KNOWN_RELAYS__: JSON.stringify(known), __RELAY_OWNERS__: JSON.stringify(owners) },
     write: false,
     logLevel: 'silent',
   })
@@ -40,7 +48,7 @@ export async function buildPhonePage(relays: readonly string[]): Promise<string>
 <title>Relay connection test</title>
 <style>${STYLE}</style>
 <h1>Relay connection test</h1>
-<p>Shows how far this device gets with the relay, and with a second device. The result names kinds of addresses, not the addresses.</p>
+<p>Shows how far this device gets with a relay, and with a second device. The result names kinds of addresses, not the addresses. <a href="../docs/guides/phone-connection-test">What the lines mean</a></p>
 <button id="alone">Test this device</button>
 <button id="pair">Test with a second device</button>
 <p id="status" role="status"></p>
@@ -54,10 +62,17 @@ export async function buildPhonePage(relays: readonly string[]): Promise<string>
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const relays = process.argv.slice(2).flatMap((entry) => entry.split(/[\s,]+/u)).filter(Boolean)
-  if (relays.length === 0) throw new Error('Name at least one relay multiaddr ending in /p2p/<peer id>')
+  let relays: string[] = []
+  let problem = 'none registered'
+  try {
+    relays = await registeredRelays(RELAY_OWNERS)
+  } catch (error) {
+    problem = String(error)
+  }
+  // The page works without them wherever Aleph answers, so they do not hold up the docs.
+  if (relays.length === 0) process.stderr.write(`::warning::The phone page names no relay to fall back to: ${problem}\n`)
   const output = process.env.OUTPUT_PATH?.trim() || fileURLToPath(new URL('../dist/phone.html', import.meta.url))
   await mkdir(dirname(output), { recursive: true })
-  await writeFile(output, await buildPhonePage(relays))
+  await writeFile(output, await buildPhonePage({ relays, foundOn: new Date().toISOString().slice(0, 10) }))
   process.stdout.write(`${output}\n`)
 }

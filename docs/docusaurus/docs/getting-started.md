@@ -244,6 +244,12 @@ console.log(list)
 Your new relay's addresses should appear in that list. Allow a short indexing
 delay after deployment before a freshly published record becomes visible.
 
+### From a phone
+
+A mobile network lets through less than your desk does.
+[Check a relay from a phone](./guides/phone-connection-test.md) shows whether a
+phone reaches your relay, and over which address.
+
 :::caution Deployments cost credits until you stop them
 
 A relay keeps running — and keeps costing credits — until it is deleted. Delete
