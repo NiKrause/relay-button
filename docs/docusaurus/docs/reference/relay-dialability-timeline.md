@@ -136,6 +136,8 @@ because their signatures are the fastest way to recognise a regression:
 
 ## See also
 
+- [Check a relay from a phone](../guides/phone-connection-test.md) — which of
+  a relay's addresses a given phone gets through to.
 - [Guest configuration handoff](./guest-configuration-handoff.md) — how the
   config reaches the VM (push vs pull) and why the setup endpoint is HTTP.
 - [Aleph bootstrap sequences](./aleph-bootstrap-sequences.md) — message-level

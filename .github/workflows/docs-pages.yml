@@ -9,6 +9,7 @@ on:
       - '.github/workflows/docs-pages.yml'
       - 'README.md'
       - 'packages/e2e-ipv6-only/src/**'
+      - 'packages/aleph-bootstrap/src/**'
   workflow_dispatch:
 
 permissions:
@@ -45,18 +46,13 @@ jobs:
         run: pnpm docs:build
 
       # A page to open on a phone: how far does this device get with a relay?
-      # Served beside the docs, at /relay-button/phone-test/. The relays it
-      # dials change with a redeploy: set the repository variable
-      # PHONE_TEST_RELAYS, or open the page with ?relay=<multiaddr>.
+      # Served beside the docs, at /relay-button/phone-test/. It looks the
+      # running relays up on Aleph. The ones found while building are its
+      # fallback for a phone Aleph does not answer.
       - name: Build the phone connection test
         env:
           OUTPUT_PATH: ${{ github.workspace }}/docs/docusaurus/build/phone-test/index.html
-          RELAYS: >-
-            ${{ vars.PHONE_TEST_RELAYS ||
-            '/dns4/silly-capital-grain-deer.2n6.me/tcp/443/tls/ws/p2p/12D3KooWCmCj9cMVBN832o2LbDFF9suLin9wFkWhp257qJqGnoEa
-            /ip6/2001:bc8:32d6:303:3:c8a4:4196:1ca1/tcp/9092/tls/sni/2001-bc8-32d6-303-3-c8a4-4196-1ca1.k51qzi5uqu5dh9uv1qljtafhv0e5qfee1f30vyr3nxsa1inbesqwgon20jtvb7.libp2p.direct/ws/p2p/12D3KooWCmCj9cMVBN832o2LbDFF9suLin9wFkWhp257qJqGnoEa
-            /ip4/212.83.186.14/tcp/24014/tls/sni/212-83-186-14.k51qzi5uqu5dh9uv1qljtafhv0e5qfee1f30vyr3nxsa1inbesqwgon20jtvb7.libp2p.direct/ws/p2p/12D3KooWCmCj9cMVBN832o2LbDFF9suLin9wFkWhp257qJqGnoEa' }}
-        run: pnpm --filter @le-space/e2e-ipv6-only phone-page "$RELAYS"
+        run: pnpm --filter @le-space/e2e-ipv6-only phone-page
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5

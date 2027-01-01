@@ -7,14 +7,17 @@ import './probe-page.ts'
 
 import qrcode from 'qrcode-generator'
 
+import type { KnownRelays } from './build-phone-page.ts'
+import { registeredRelays } from './find-relays.ts'
 import type { RelayProbeApi } from './probe-page.ts'
 import { dialPassed, firstFailure, parseCandidate, relayWay, summarizeCandidates, type DirectPath } from './verdict.ts'
 
-declare const __RELAYS__: string[]
+declare const __KNOWN_RELAYS__: KnownRelays
+declare const __RELAY_OWNERS__: string[]
 
 const probe = (globalThis as unknown as { relayProbe: RelayProbeApi }).relayProbe
 const query = new URLSearchParams(location.search)
-const relays = query.get('relay')?.split(/[\s,]+/u).filter(Boolean) ?? __RELAYS__
+const named = query.get('relay')?.split(/[\s,]+/u).filter(Boolean) ?? []
 const invitation = new URLSearchParams(location.hash.slice(1))
 const STUN_URL = 'stun:stun.l.google.com:19302'
 const TIMEOUT_MS = 20_000
@@ -61,8 +64,9 @@ async function checkNetwork(): Promise<void> {
     ['name with an IPv4 record only', 'https://ipv4.icanhazip.com/'],
     ['IPv6 address written out', 'https://[2606:4700:4700::1111]/cdn-cgi/trace'],
     ['name with an IPv6 record only', 'https://ipv6.icanhazip.com/'],
-    ['api2.aleph.im', 'https://api2.aleph.im/api/v0/version'],
     ['api.aleph.im', 'https://api.aleph.im/api/v0/version'],
+    ['api2.aleph.im', 'https://api2.aleph.im/api/v0/version'],
+    ['api3.aleph.im', 'https://api3.aleph.im/api/v0/version'],
   ]
   const results = await Promise.all(targets.map(async ([, url]) => await reaches(url)))
   targets.forEach(([label], index) => line(`${label}: ${results[index] ? 'reached' : 'not reached'}`, results[index] ? 'ok' : 'bad'))
@@ -88,40 +92,91 @@ async function checkWebRtc(): Promise<void> {
   if (ice.error) line(`WebRTC: ${ice.error}`, 'bad')
 }
 
+/** A browser opens the IPv4 and the IPv6 form of a name as one URL: dial it once. */
+function oncePerUrl(addresses: readonly string[]): string[] {
+  const byUrl = new Map<string, string>()
+  for (const address of addresses) {
+    const url = probe.webSocketUrl(address)
+    if (!byUrl.has(url)) byUrl.set(url, address)
+  }
+  return [...byUrl.values()]
+}
+
+/** A relay goes by the end of its peer id. */
+const relayName = (address: string): string => `relay \u2026${address.split('/p2p/').at(-1)?.slice(-6) ?? '?'}`
+
+/**
+ * The relays to dial: the ones the address of this page names, else the ones
+ * registered on Aleph. A phone can reach a relay and not Aleph, so without an
+ * answer the page goes on with the relays it was built with.
+ */
+async function findRelays(): Promise<string[]> {
+  if (named.length > 0) return named
+  status('Looking up the relays on Aleph ...')
+  let problem = 'none found'
+  try {
+    const relays = oncePerUrl(await registeredRelays(__RELAY_OWNERS__))
+    if (relays.length > 0) {
+      line(`registered on Aleph: ${[...new Set(relays.map(relayName))].join(', ')}`, 'ok')
+      return relays
+    }
+  } catch (error) {
+    problem = error instanceof Error ? error.message : String(error)
+  }
+  line(`relays registered on Aleph: ${problem}`, 'bad')
+  const known = oncePerUrl(__KNOWN_RELAYS__.relays)
+  if (known.length > 0) line(`trying the relays that ran on ${__KNOWN_RELAYS__.foundOn} instead`)
+  else line('no relay to dial; open this page with ?relay=<address of a relay>', 'bad')
+  return known
+}
+
 function wayName(address: string): string {
   const way = relayWay(address)
   if (way !== 'other') return way
   return address.includes('.libp2p.direct') ? 'own address over IPv4' : address
 }
 
-async function checkRelay(): Promise<void> {
-  for (const address of relays) {
-    status(`Dialling the relay: ${wayName(address)} ...`)
+async function checkRelays(): Promise<void> {
+  for (const address of await findRelays()) {
+    const name = `${relayName(address)}, ${wayName(address)}`
+    status(`Dialling ${name} ...`)
     const result = await probe.dialRelay(address, TIMEOUT_MS)
     const failed = firstFailure(result)
-    if (dialPassed(result)) line(`relay, ${wayName(address)}: connected, reservation granted`, 'ok')
-    else line(`relay, ${wayName(address)}: ${failed?.name ?? '?'} failed (${failed?.error ?? '?'})`, 'bad')
+    if (dialPassed(result)) line(`${name}: connected, reservation granted`, 'ok')
+    else line(`${name}: ${failed?.name ?? '?'} failed (${failed?.error ?? '?'})`, 'bad')
   }
 }
 
-const relayForPairs = (): string => invitation.get('relay') ?? relays[0] ?? ''
+/** The first relay that answers, by its proxy name if possible: the way in most networks let through. */
+async function findMeetingPoint(): Promise<string | undefined> {
+  const relays = await findRelays()
+  const byName = relays.filter((address) => relayWay(address) === 'proxy name')
+  for (const address of [...byName, ...relays.filter((entry) => !byName.includes(entry))]) {
+    status(`Dialling ${relayName(address)}, ${wayName(address)} ...`)
+    if (dialPassed(await probe.dialRelay(address, TIMEOUT_MS))) return address
+  }
+  line('no relay answered', 'bad')
+  return undefined
+}
 
 async function waitForOther(): Promise<void> {
+  const relay = await findMeetingPoint()
+  if (!relay) return
   status('Reserving a slot on the relay ...')
-  const started = await probe.startPeer(relayForPairs(), TIMEOUT_MS)
+  const started = await probe.startPeer(relay, TIMEOUT_MS)
   if (!started.peerId) {
     line(`could not get ready for the other device: ${started.error}`, 'bad')
     return
   }
   const link = new URL(location.href)
-  link.hash = new URLSearchParams({ dial: started.peerId, relay: relayForPairs() }).toString()
+  link.hash = new URLSearchParams({ dial: started.peerId, relay }).toString()
   const code = qrcode(0, 'L')
   code.addData(link.href)
   code.make()
   element('invite').hidden = false
   element('code').innerHTML = code.createSvgTag({ cellSize: 4, margin: 8, scalable: true })
   element<HTMLAnchorElement>('link').href = link.href
-  line('ready; open the code below on the other device and keep this page open', 'ok')
+  line('ready; open the code above on the other device and keep this page open', 'ok')
   status('Waiting for the other device ...')
   let shown = 0
   setInterval(() => {
@@ -141,7 +196,7 @@ function describePath(path: DirectPath | null): void {
 
 async function dialOther(peerId: string): Promise<void> {
   status('Reserving a slot on the relay ...')
-  const started = await probe.startPeer(relayForPairs(), TIMEOUT_MS)
+  const started = await probe.startPeer(invitation.get('relay') ?? '', TIMEOUT_MS)
   if (!started.peerId) {
     line(`did not get as far as the other device: ${started.error}`, 'bad')
     return
@@ -167,7 +222,7 @@ async function run(button: HTMLButtonElement, steps: Array<() => Promise<void>>)
 }
 
 element('alone').addEventListener('click', (event) => {
-  void run(event.currentTarget as HTMLButtonElement, [checkNetwork, checkWebRtc, checkRelay])
+  void run(event.currentTarget as HTMLButtonElement, [checkNetwork, checkWebRtc, checkRelays])
 })
 const dial = invitation.get('dial')
 const pair = element<HTMLButtonElement>('pair')

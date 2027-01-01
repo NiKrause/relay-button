@@ -85,26 +85,33 @@ The evidence is in the run's artifact as `ipv6-only.json` and in its summary.
 
 ## On a phone
 
-`pnpm phone-page <relay multiaddr> ...` writes `dist/phone.html`, one file that
-puts the same probe behind two buttons. It has to be served over https; the
-docs site carries one at
+`pnpm phone-page` writes `dist/phone.html`, one file that puts the same probe
+behind two buttons. It has to be served over https; the docs site carries one at
 [/relay-button/phone-test/](https://nikrause.github.io/relay-button/phone-test/),
-built by `docs-pages.yml` with the relays in the repository variable
-`PHONE_TEST_RELAYS`.
+built by `docs-pages.yml`. The handbook explains it in
+[Check a relay from a phone](../../docs/docusaurus/docs/guides/phone-connection-test.md).
 
 - **Test this device**: what the network lets through, which WebRTC addresses
   the browser offers, and how far it gets with each relay address.
 - **Test with a second device**: one device waits and shows a code, the other
   opens it. They exchange a note through the relay, then directly.
 
-`?relay=<multiaddr>` takes the place of the addresses built in. The result can
-be copied; it names kinds of addresses, not the addresses.
+The relays it dials, in this order:
+
+1. the ones `?relay=<multiaddr>` names, separated by commas;
+2. the ones registered on Aleph under the accounts in `src/find-relays.ts`;
+3. when Aleph does not answer, the ones it listed while the page was built.
+   This happens: an iPhone on a mobile network reached the relay and not
+   `api.aleph.im` ([#292](https://github.com/NiKrause/relay-button/pull/292)).
+
+The result can be copied; it names kinds of addresses, not the addresses.
 
 ## Tests
 
-`pnpm test` covers how results are judged. `pnpm test:browser` runs the page
-in a real Chromium against a relay on the same machine: from a socket to a
-reservation, and a note between two browsers. It says nothing about IPv6.
+`pnpm test` covers how results are judged and which registered relays count.
+`pnpm test:browser` runs the page in a real Chromium against a relay on the same
+machine: from a socket to a reservation, a note between two browsers, and the
+phone page with and without an answer from Aleph. It says nothing about IPv6.
 
 ## What a green run does not show
 
