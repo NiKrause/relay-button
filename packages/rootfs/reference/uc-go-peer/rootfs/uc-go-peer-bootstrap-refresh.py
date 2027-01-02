@@ -458,7 +458,7 @@ def parse_post_record(entry: object) -> dict[str, object] | None:
     if not isinstance(item_hash, str) or not item_hash:
         return None
 
-    sender = entry.get("address") or entry.get("sender")
+    sender = entry.get("sender") or entry.get("address")
     item_content = entry.get("item_content")
     if isinstance(item_content, str):
         try:
@@ -483,7 +483,6 @@ def parse_post_record(entry: object) -> dict[str, object] | None:
     return {
         "item_hash": item_hash,
         "sender": sender,
-        "publisher_address": content.get("publisherAddress"),
         "registration_id": content.get("registrationId"),
         "peer_id": content.get("peerId"),
         "profile": content.get("profile"),
@@ -536,11 +535,11 @@ def fetch_previous_hashes(
             parsed = parse_post_record(entry)
             if parsed is None:
                 continue
-            same_publisher = normalized_sender in {
-                normalize_address(parsed["sender"]),
-                normalize_address(parsed["publisher_address"]),
-            }
-            if not same_publisher:
+            # Only what this relay sent itself. The deploy posts an entry that names
+            # this relay as its publisher, from an account of its own; Aleph lets
+            # nobody but the sender forget a message, and one such hash makes it
+            # reject the whole FORGET.
+            if normalize_address(parsed["sender"]) != normalized_sender:
                 continue
             if parsed["item_hash"] == current_item_hash:
                 continue

@@ -206,6 +206,9 @@ What we currently believe:
 - the sender of a bootstrap post should be able to delete it with a `FORGET`
   message
 - a third party should not be able to delete another sender's bootstrap post
+- Aleph rejects a whole `FORGET` (HTTP 422, `rejected`) when one of its hashes
+  was sent by another account, so a relay names only posts it sent itself; the
+  post the deploy publishes in a relay's name is not among them
 - if someone spammed a namespace, app-side filtering by freshness and by
   multiaddr validity would reduce some impact, but would not be enough as a
   complete moderation strategy
